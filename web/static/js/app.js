@@ -119,16 +119,21 @@ function initNavigation() {
     const nav = document.querySelector('.sidebar');
     const links = [...nav.querySelectorAll('a[data-tab]')];
     const more = document.getElementById('more-nav');
+    const lightbox = document.getElementById('lightbox');
 
     function setMoreOpen(open) {
         nav.classList.toggle('more-open', open);
         more.setAttribute('aria-expanded', String(open));
     }
 
-    function showSection() {
+    function showSection(moveFocus = false) {
         const section = window.location.hash.slice(1) || 'dashboard';
+        if (section !== 'results' && lightbox.open) lightbox.close();
+
         const activeLink = links.find(link => link.dataset.tab === section);
         if (!activeLink) return;
+
+        const activePanel = document.getElementById(`${section}-tab`);
 
         links.forEach(link => {
             const active = link === activeLink;
@@ -138,10 +143,15 @@ function initNavigation() {
         });
         more.classList.toggle('active', Boolean(activeLink.closest('.secondary-nav')));
         document.querySelectorAll('.tab-content').forEach(panel => {
-            panel.classList.toggle('active', panel.id === `${section}-tab`);
+            panel.classList.toggle('active', panel === activePanel);
         });
         setMoreOpen(false);
         window.scrollTo({ top: 0, behavior: 'instant' });
+        if (moveFocus) {
+            const heading = activePanel.querySelector('h2');
+            heading.tabIndex = -1;
+            heading.focus({ preventScroll: true });
+        }
 
         if (section === 'models') loadModels();
         if (section === 'results') loadResults();
@@ -149,7 +159,11 @@ function initNavigation() {
     }
 
     more.addEventListener('click', () => setMoreOpen(!nav.classList.contains('more-open')));
-    links.forEach(link => link.addEventListener('click', () => setMoreOpen(false)));
+    links.forEach(link => link.addEventListener('click', event => {
+        if (link.hash !== window.location.hash || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        showSection(true);
+    }));
     document.addEventListener('click', event => {
         if (!nav.contains(event.target)) setMoreOpen(false);
     });
@@ -159,7 +173,7 @@ function initNavigation() {
             more.focus();
         }
     });
-    window.addEventListener('hashchange', showSection);
+    window.addEventListener('hashchange', () => showSection(true));
     showSection();
 }
 
@@ -192,9 +206,14 @@ function initAppearance() {
 function initComparison() {
     const slider = document.getElementById('comparison-slider');
     const preview = document.getElementById('comparison-image');
+    const lowCaption = preview.querySelector('.caption-low');
+    const referenceCaption = preview.querySelector('.caption-reference');
     function updateComparison() {
-        preview.style.setProperty('--comparison', Number(slider.value) / 100);
+        const percent = Number(slider.value);
+        preview.style.setProperty('--comparison', percent / 100);
         slider.setAttribute('aria-valuetext', `${slider.value}% low resolution`);
+        lowCaption.hidden = percent === 0;
+        referenceCaption.hidden = percent === 100;
     }
     slider.addEventListener('input', updateComparison);
     updateComparison();

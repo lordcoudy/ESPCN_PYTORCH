@@ -311,6 +311,7 @@ button {
     top: var(--app-bar-size);
     align-self: start;
     height: calc(100dvh - var(--app-bar-size));
+    overflow-y: auto;
     padding: 27px 16px 24px 18px;
     background: var(--bg-secondary);
 }
@@ -489,7 +490,7 @@ button {
 
 .comparison-image {
     --comparison: .43;
-    --split: calc(17px + (100% - 34px) * var(--comparison));
+    --split: calc(100% * var(--comparison));
     position: relative;
     width: 100%;
     min-height: 225px;
@@ -532,18 +533,24 @@ button {
 
 .comparison-divider {
     position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.comparison-divider::before {
+    content: "";
+    position: absolute;
     inset: 0 auto 0 var(--split);
     width: 2px;
     translate: -50% 0;
     background: #faf5ff;
-    pointer-events: none;
 }
 
 .comparison-divider .symbol {
     display: grid;
     position: absolute;
     top: 50%;
-    left: 50%;
+    left: clamp(17px, var(--split), calc(100% - 17px));
     place-items: center;
     width: 34px;
     height: 34px;
@@ -1575,6 +1582,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] {
         inset: auto 0 0;
         z-index: 6;
         height: auto;
+        overflow: visible;
         padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
         border-top: 1px solid var(--border-color);
         box-shadow: var(--shadow-md);
