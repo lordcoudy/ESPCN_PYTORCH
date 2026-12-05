@@ -13,7 +13,8 @@ const state = {
     lightboxImages: [],
     lightboxIndex: 0,
     statsEventSource: null,
-    logsEventSource: null
+    logsEventSource: null,
+    gpu: null
 };
 
 // ============================================
@@ -42,12 +43,24 @@ function element(tag, className = '', text = '') {
     return node;
 }
 
+function symbol(name) {
+    const icon = element('span', 'symbol', name);
+    icon.setAttribute('aria-hidden', 'true');
+    return icon;
+}
+
+function emptyState(icon, title, description) {
+    const panel = element('div', 'empty-state');
+    panel.append(symbol(icon), element('h3', '', title), element('p', '', description));
+    return panel;
+}
+
 function actionButton(icon, title, handler) {
     const button = element('button', 'btn btn-icon');
     button.type = 'button';
     button.title = title;
     button.setAttribute('aria-label', title);
-    button.append(element('i', 'fas ' + icon));
+    button.append(symbol(icon));
     button.addEventListener('click', handler);
     return button;
 }
@@ -58,13 +71,13 @@ function showToast(message, type = 'info') {
     toast.className = `toast ${type}`;
 
     const icons = {
-        success: 'fa-check-circle',
-        error: 'fa-exclamation-circle',
-        warning: 'fa-exclamation-triangle',
-        info: 'fa-info-circle'
+        success: 'check_circle',
+        error: 'error',
+        warning: 'warning',
+        info: 'info'
     };
 
-    toast.append(element('i', 'fas ' + icons[type]), element('span', '', message));
+    toast.append(symbol(icons[type]), element('span', '', message));
 
     container.appendChild(toast);
 
@@ -103,27 +116,107 @@ async function apiCall(endpoint, method = 'GET', data = null) {
 // Navigation
 // ============================================
 function initNavigation() {
-    const navItems = document.querySelectorAll('.nav-item');
+    const nav = document.querySelector('.sidebar');
+    const links = [...nav.querySelectorAll('a[data-tab]')];
+    const more = document.getElementById('more-nav');
+    const lightbox = document.getElementById('lightbox');
 
-    navItems.forEach(item => {
-        item.addEventListener('click', () => {
-            // Update active nav item
-            navItems.forEach(n => n.classList.remove('active'));
-            item.classList.add('active');
+    function setMoreOpen(open) {
+        nav.classList.toggle('more-open', open);
+        more.setAttribute('aria-expanded', String(open));
+    }
 
-            // Show corresponding tab
-            const tabId = item.dataset.tab;
-            document.querySelectorAll('.tab-content').forEach(tab => {
-                tab.classList.remove('active');
-            });
-            document.getElementById(`${tabId}-tab`).classList.add('active');
+    function showSection(moveFocus = false) {
+        const section = window.location.hash.slice(1) || 'dashboard';
+        if (section !== 'results' && lightbox.open) lightbox.close();
 
-            // Load data for specific tabs
-            if (tabId === 'models') loadModels();
-            if (tabId === 'results') loadResults();
-            if (tabId === 'settings') loadSettings();
+        const activeLink = links.find(link => link.dataset.tab === section);
+        if (!activeLink) return;
+
+        const activePanel = document.getElementById(`${section}-tab`);
+
+        links.forEach(link => {
+            const active = link === activeLink;
+            link.classList.toggle('active', active);
+            if (active) link.setAttribute('aria-current', 'page');
+            else link.removeAttribute('aria-current');
         });
+        more.classList.toggle('active', Boolean(activeLink.closest('.secondary-nav')));
+        document.querySelectorAll('.tab-content').forEach(panel => {
+            panel.classList.toggle('active', panel === activePanel);
+        });
+        setMoreOpen(false);
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        if (moveFocus) {
+            const heading = activePanel.querySelector('h2');
+            heading.tabIndex = -1;
+            heading.focus({ preventScroll: true });
+        }
+
+        if (section === 'models') loadModels();
+        if (section === 'results') loadResults();
+        if (section === 'settings') loadSettings();
+    }
+
+    more.addEventListener('click', () => setMoreOpen(!nav.classList.contains('more-open')));
+    links.forEach(link => link.addEventListener('click', event => {
+        if (link.hash !== window.location.hash || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        showSection(true);
+    }));
+    document.addEventListener('click', event => {
+        if (!nav.contains(event.target)) setMoreOpen(false);
     });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && nav.classList.contains('more-open')) {
+            setMoreOpen(false);
+            more.focus();
+        }
+    });
+    window.addEventListener('hashchange', () => showSection(true));
+    showSection();
+}
+
+function initAppearance() {
+    const control = document.getElementById('appearance');
+    const preference = window.matchMedia('(prefers-color-scheme: dark)');
+    const storageKey = 'espcn-appearance';
+    try {
+        const saved = localStorage.getItem(storageKey);
+        if (['system', 'light', 'dark'].includes(saved)) control.value = saved;
+    } catch {
+        // System appearance also works when storage is unavailable.
+    }
+    function applyAppearance() {
+        document.documentElement.dataset.theme =
+            control.value === 'system' ? (preference.matches ? 'dark' : 'light') : control.value;
+    }
+    control.addEventListener('change', () => {
+        applyAppearance();
+        try {
+            localStorage.setItem(storageKey, control.value);
+        } catch {
+            // The current page can still use the selected appearance.
+        }
+    });
+    preference.addEventListener('change', applyAppearance);
+    applyAppearance();
+}
+
+function initComparison() {
+    const slider = document.getElementById('comparison-slider');
+    const preview = document.getElementById('comparison-image');
+    const lowCaption = preview.querySelector('.caption-low');
+    const referenceCaption = preview.querySelector('.caption-reference');
+    function updateComparison() {
+        const percent = Number(slider.value);
+        preview.style.setProperty('--comparison', percent / 100);
+        slider.setAttribute('aria-valuetext', `${slider.value}% low resolution`);
+        lowCaption.hidden = percent === 0;
+        referenceCaption.hidden = percent === 100;
+    }
+    slider.addEventListener('input', updateComparison);
+    updateComparison();
 }
 
 // ============================================
@@ -141,22 +234,35 @@ function initStatsStream() {
         updateStats(stats);
     };
 
-    state.statsEventSource.onerror = () => {
-        document.getElementById('server-status').classList.add('offline');
-    };
+    state.statsEventSource.onerror = () => updateConnection('offline', 'Reconnecting');
+}
+
+function updateConnection(status, label) {
+    const indicator = document.getElementById('server-connection');
+    if (indicator.dataset.status === status) return;
+    indicator.dataset.status = status;
+    document.getElementById('server-status-text').textContent = label;
+}
+
+function updateMeter(id, value) {
+    const fill = document.getElementById(id);
+    const percent = Math.min(100, Math.max(0, value));
+    fill.style.width = percent + '%';
+    fill.parentElement.setAttribute('aria-valuenow', percent);
 }
 
 function updateStats(stats) {
-    // Update server status
-    document.getElementById('server-status').classList.remove('offline');
+    updateConnection('online', 'Connected');
 
     // CPU
     const cpuPercent = stats.cpu.percent.toFixed(1);
     document.getElementById('cpu-usage').textContent = cpuPercent + '%';
-    document.getElementById('cpu-progress').style.width = cpuPercent + '%';
+    updateMeter('cpu-progress', stats.cpu.percent);
     document.getElementById('cpu-gauge-value').textContent = cpuPercent + '%';
     updateGauge('cpu-gauge', stats.cpu.percent);
     document.getElementById('cpu-count').textContent = stats.cpu.count;
+    document.getElementById('cpu-summary').textContent =
+        stats.cpu.count === 1 ? '1 logical core' : `${stats.cpu.count} logical cores`;
 
     if (stats.cpu.freq) {
         document.getElementById('cpu-freq').textContent =
@@ -180,7 +286,9 @@ function updateStats(stats) {
     // Memory
     const memPercent = stats.memory.percent.toFixed(1);
     document.getElementById('memory-usage').textContent = memPercent + '%';
-    document.getElementById('memory-progress').style.width = memPercent + '%';
+    updateMeter('memory-progress', stats.memory.percent);
+    document.getElementById('memory-summary').textContent =
+        `${formatBytes(stats.memory.used, 1)} of ${formatBytes(stats.memory.total, 1)}`;
     document.getElementById('memory-gauge-value').textContent = memPercent + '%';
     updateGauge('memory-gauge', stats.memory.percent);
     document.getElementById('memory-used').textContent = formatBytes(stats.memory.used);
@@ -221,14 +329,23 @@ function updateGauge(gaugeId, value) {
 }
 
 function updateGPUInfo(gpu) {
+    state.gpu = gpu;
+    updateDeviceSummary();
     const gpuInfo = document.getElementById('gpu-info');
     const gpuStatus = document.getElementById('gpu-status');
-    const gpuProgress = document.getElementById('gpu-progress');
+    const gpuTrack = document.getElementById('gpu-track');
+    const summary = document.getElementById('gpu-summary');
 
     if (gpu.available) {
         gpuStatus.textContent = gpu.type;
+        const device = gpu.devices[0];
+        summary.textContent = device?.name || 'GPU acceleration available';
+        gpuTrack.hidden = !device?.memory_total;
+        if (device?.memory_total) {
+            updateMeter('gpu-progress', ((device.memory_allocated || 0) / device.memory_total) * 100);
+        }
         const status = element('p', 'gpu-available');
-        status.append(element('i', 'fas fa-check-circle'), ' ' + gpu.type + ' Available');
+        status.append(symbol('check_circle'), ' ' + gpu.type + ' available');
         gpuInfo.replaceChildren(status);
         for (const device of gpu.devices) {
             const details = element('div', 'system-details');
@@ -244,18 +361,28 @@ function updateGPUInfo(gpu) {
             gpuInfo.append(details);
         }
 
-        if (gpu.devices[0]?.memory_total && gpu.devices[0]?.memory_allocated) {
-            const memPercent = (gpu.devices[0].memory_allocated / gpu.devices[0].memory_total * 100);
-            gpuProgress.style.width = memPercent + '%';
-        }
     } else {
-        gpuStatus.textContent = 'CPU Only';
-        gpuInfo.innerHTML = `
-            <p class="gpu-unavailable"><i class="fas fa-times-circle"></i> No GPU detected</p>
-            <p style="font-size: 0.875rem; color: var(--text-muted);">Training will run on CPU</p>
-        `;
-        gpuProgress.style.width = '0%';
+        gpuStatus.textContent = 'CPU only';
+        summary.textContent = 'No accelerator detected';
+        gpuTrack.hidden = true;
+        const status = element('p', 'gpu-unavailable');
+        status.append(symbol('info'), ' No GPU detected');
+        gpuInfo.replaceChildren(status);
     }
+}
+
+function updateDeviceSummary() {
+    const requested = document.querySelector('input[name="device"]:checked')?.value;
+    if (!requested || !state.gpu) return;
+    const info = document.getElementById('device-info');
+    const summary = document.getElementById('device-summary');
+    const available = requested === 'cpu' || state.gpu.type?.toLowerCase().startsWith(requested);
+    const label = requested.toUpperCase();
+    const message = available
+        ? `Training will run on ${label}.`
+        : `${label} is unavailable. Training will run on CPU.`;
+    info.classList.toggle('device-fallback', !available);
+    if (summary.textContent !== message) summary.textContent = message;
 }
 
 function updateTrainingStatus(training) {
@@ -265,33 +392,30 @@ function updateTrainingStatus(training) {
     const stopBtn = document.getElementById('btn-stop-training');
     const startBtn2 = document.getElementById('btn-start-training-2');
 
-    if (training.is_running) {
-        statusEl.textContent = progress.message || 'Running';
-        statusEl.style.color = 'var(--accent-success)';
-        startBtn.disabled = true;
-        startBtn2.disabled = true;
-        stopBtn.disabled = false;
-    } else {
-        statusEl.textContent = progress.message || 'Idle';
-        statusEl.style.color = statusEl.textContent.startsWith('Failed') ? 'var(--accent-danger)' : '';
-        startBtn.disabled = false;
-        startBtn2.disabled = false;
-        stopBtn.disabled = true;
-    }
+    const running = training.is_running;
+    const status = progress.message || (running ? 'Running' : 'Idle');
+    if (statusEl.textContent !== status) statusEl.textContent = status;
+    statusEl.dataset.status = running ? 'running' : status.startsWith('Failed') ? 'failed' : 'idle';
+    startBtn.hidden = running;
+    startBtn2.disabled = running;
+    stopBtn.hidden = !running;
+    stopBtn.disabled = !running;
+    document.getElementById('btn-run-demo').disabled = running;
+    document.getElementById('btn-tune').disabled = running;
 
-    // Update progress
+    const hasMetrics = training.mode === 'train' && progress.current_epoch > 0;
     document.getElementById('current-epoch').textContent =
-        `${progress.current_epoch} / ${progress.total_epochs || '-'}`;
+        progress.total_epochs ? `${progress.current_epoch} / ${progress.total_epochs}` : '—';
     document.getElementById('current-psnr').textContent =
-        `${progress.psnr?.toFixed(4) || '0.0000'} dB`;
+        hasMetrics ? `${progress.psnr.toFixed(2)} dB` : '—';
     document.getElementById('best-psnr').textContent =
-        `${progress.best_psnr?.toFixed(4) || '0.0000'} dB`;
+        hasMetrics ? `${progress.best_psnr.toFixed(2)} dB` : '—';
     document.getElementById('elapsed-time').textContent =
         formatTime(training.elapsed_time || 0);
 
     // Epoch progress bar
-    const percent = progress.total_epochs > 0 ? (progress.current_epoch / progress.total_epochs * 100).toFixed(1) : 0;
-    document.getElementById('epoch-progress-bar').style.width = percent + '%';
+    const percent = progress.total_epochs > 0 ? Math.round(progress.current_epoch / progress.total_epochs * 100) : 0;
+    updateMeter('epoch-progress-bar', percent);
     document.getElementById('epoch-progress-text').textContent = percent + '%';
 }
 
@@ -341,6 +465,10 @@ function getTuningFormValues() {
 }
 
 function initTrainingControls() {
+    document.querySelectorAll('input[name="device"]').forEach(input => {
+        input.addEventListener('change', updateDeviceSummary);
+    });
+
     // Start Training button (Dashboard)
     document.getElementById('btn-start-training').addEventListener('click', async () => {
         try {
@@ -350,7 +478,7 @@ function initTrainingControls() {
             if (trials !== undefined) payload.trials = trials;
 
             await apiCall('/training/start', 'POST', payload);
-            showToast('Training started!', 'success');
+            showToast('Training started', 'success');
         } catch (error) {
             showToast(error.message, 'error');
         }
@@ -366,7 +494,7 @@ function initTrainingControls() {
             if (trials !== undefined) payload.trials = trials;
 
             await apiCall('/training/start', 'POST', payload);
-            showToast('Training started!', 'success');
+            showToast('Training started', 'success');
         } catch (error) {
             showToast(error.message, 'error');
         }
@@ -386,7 +514,7 @@ function initTrainingControls() {
     document.getElementById('btn-run-demo').addEventListener('click', async () => {
         try {
             await apiCall('/demo/run', 'POST', {});
-            showToast('Demo started!', 'success');
+            showToast('Demo started', 'success');
         } catch (error) {
             showToast(error.message, 'error');
         }
@@ -396,7 +524,7 @@ function initTrainingControls() {
     document.getElementById('btn-tune').addEventListener('click', async () => {
         try {
             await apiCall('/tune/start', 'POST');
-            showToast('Hyperparameter tuning started!', 'success');
+            showToast('Tuning started', 'success');
         } catch (error) {
             showToast(error.message, 'error');
         }
@@ -477,7 +605,8 @@ async function saveTrainingConfig() {
 
         await apiCall('/settings', 'POST', settings);
         state.settings = settings;
-        showToast('Configuration saved!', 'success');
+        updateOverviewSettings(settings);
+        showToast('Training settings saved', 'success');
         return true;
     } catch (error) {
         showToast(error.message || 'Failed to save configuration', 'error');
@@ -565,7 +694,7 @@ function appendLog(log) {
 function initClearLogs() {
     document.getElementById('btn-clear-logs').addEventListener('click', () => {
         const container = document.getElementById('logs-container');
-        container.innerHTML = '<div class="log-placeholder">No logs yet. Start training to see output.</div>';
+        container.replaceChildren(element('div', 'log-placeholder', 'Waiting for new output.'));
     });
 }
 
@@ -577,18 +706,23 @@ async function loadSettings() {
         const settings = await apiCall('/settings');
         state.settings = settings;
 
-        // Update YAML editor
-        document.getElementById('yaml-editor').value = jsyaml.dump(settings);
-
-        // Update training form
         updateTrainingForm(settings);
+        document.getElementById('yaml-editor').value = jsyaml.dump(settings);
         if (settings.preload) await loadModelOptions();
     } catch (error) {
         showToast('Failed to load settings', 'error');
     }
 }
 
+function updateOverviewSettings(settings) {
+    const scale = settings.upscale_factor;
+    document.getElementById('overview-scale').textContent = scale ? `${scale}×` : '—';
+    document.getElementById('overview-epochs').textContent = (settings.epochs_number ?? settings.epoch)?.toLocaleString() ?? '—';
+    document.getElementById('overview-batch').textContent = settings.batch_size?.toLocaleString() ?? '—';
+}
+
 function updateTrainingForm(settings) {
+    updateOverviewSettings(settings);
     for (const field of document.querySelectorAll(trainingFieldSelector)) {
         const key = field.dataset.setting;
         const value = settings[key];
@@ -624,6 +758,7 @@ function updateTrainingForm(settings) {
         const cpuRadio = document.querySelector('input[name="device"][value="cpu"]');
         if (cpuRadio) cpuRadio.checked = true;
     }
+    updateDeviceSummary();
 }
 
 function initSettingsControls() {
@@ -634,7 +769,9 @@ function initSettingsControls() {
             const yamlText = document.getElementById('yaml-editor').value;
             const settings = jsyaml.load(yamlText);
             await apiCall('/settings', 'POST', settings);
-            showToast('Settings saved successfully!', 'success');
+            state.settings = settings;
+            updateTrainingForm(settings);
+            showToast('Settings saved', 'success');
             await apiCall('/settings/reset', 'POST');
         } catch (error) {
             showToast('Failed to save settings: ' + error.message, 'error');
@@ -646,12 +783,17 @@ function initSettingsControls() {
 // Models
 // ============================================
 async function loadModels() {
+    const grid = document.getElementById('models-grid');
+    grid.setAttribute('aria-busy', 'true');
     try {
         const models = await apiCall('/models');
         state.models = models;
         renderModels(models);
     } catch (error) {
+        grid.replaceChildren(emptyState('error', 'Unable to load models', 'Open Models again to retry.'));
         showToast('Failed to load models', 'error');
+    } finally {
+        grid.removeAttribute('aria-busy');
     }
 }
 
@@ -659,12 +801,11 @@ function renderModels(models) {
     const grid = document.getElementById('models-grid');
 
     if (models.length === 0) {
-        grid.innerHTML = `
-            <div class="card" style="grid-column: 1/-1; text-align: center; padding: 3rem;">
-                <i class="fas fa-cube" style="font-size: 3rem; color: var(--text-muted); margin-bottom: 1rem;"></i>
-                <p style="color: var(--text-secondary);">No trained models found. Start training to create models.</p>
-            </div>
-        `;
+        const empty = emptyState('view_in_ar', 'No model checkpoints', 'Train a model to save its weights here.');
+        const action = element('a', 'btn btn-secondary', 'Open training');
+        action.href = '#training';
+        empty.append(action);
+        grid.replaceChildren(empty);
         return;
     }
 
@@ -678,7 +819,7 @@ function renderModels(models) {
                 meta.append(element('span', 'model-tag ' + tag, label));
             }
         }
-        meta.append(actionButton('fa-trash', 'Delete model', () => deleteModel(model.name)));
+        meta.append(actionButton('delete', 'Delete model', () => deleteModel(model.name)));
         header.append(element('h4', '', model.name), meta);
 
         const body = element('div', 'model-card-body');
@@ -687,7 +828,7 @@ function renderModels(models) {
         for (const checkpoint of model.checkpoints.slice(0, 5)) {
             const item = element('div', 'checkpoint-item');
             const actions = element('div', 'checkpoint-actions');
-            actions.append(actionButton('fa-upload', 'Load Model', () => loadModel(checkpoint.path)));
+            actions.append(actionButton('upload', 'Load Model', () => loadModel(checkpoint.path)));
             item.append(element('span', 'checkpoint-name', checkpoint.name), actions);
             checkpoints.append(item);
         }
@@ -705,7 +846,7 @@ async function loadModel(path) {
         await apiCall('/model/load', 'POST', { model_path: path });
         state.settings = { ...state.settings, preload: true, preload_path: path };
         updatePreloadForm(state.settings);
-        showToast('Model path set! Ready for demo or continued training.', 'success');
+        showToast('Checkpoint selected', 'success');
     } catch (error) {
         showToast('Failed to set model path', 'error');
     }
@@ -726,12 +867,21 @@ async function deleteModel(name) {
 // Results
 // ============================================
 async function loadResults() {
+    const gallery = document.getElementById('image-gallery');
+    gallery.setAttribute('aria-busy', 'true');
     try {
         const results = await apiCall('/results');
         state.results = results;
         renderResultSets(results);
+        if (results.length) {
+            const current = results.find(result => result.path === state.currentResultSet?.path);
+            selectResultSet((current || results[0]).path);
+        }
     } catch (error) {
+        gallery.replaceChildren(emptyState('error', 'Unable to load results', 'Open Results again to retry.'));
         showToast('Failed to load results', 'error');
+    } finally {
+        gallery.removeAttribute('aria-busy');
     }
 }
 
@@ -739,7 +889,12 @@ function renderResultSets(results) {
     const list = document.getElementById('result-sets');
 
     if (results.length === 0) {
-        list.innerHTML = '<li class="result-set-item" style="color: var(--text-muted);">No results yet</li>';
+        list.replaceChildren(element('li', 'result-list-empty', 'No results yet'));
+        const panel = emptyState('photo_library', 'No images yet', 'Run the demo to generate super-resolution results.');
+        const action = element('a', 'btn btn-secondary', 'Open overview');
+        action.href = '#dashboard';
+        panel.append(action);
+        document.getElementById('image-gallery').replaceChildren(panel);
         return;
     }
 
@@ -747,11 +902,12 @@ function renderResultSets(results) {
     for (const result of results) {
         const item = element('li', 'result-set-item');
         const row = element('div', 'result-set-row');
-        const name = element('div', '', result.name);
+        const name = element('button', 'result-set-name', result.name);
+        name.type = 'button';
         name.append(element('span', 'result-image-count', result.images.length + ' images'));
-        row.append(name, actionButton('fa-trash', 'Delete results', event => deleteResultSet(event, result.name)));
+        row.append(name, actionButton('delete', 'Delete results', event => deleteResultSet(event, result.name)));
         item.dataset.path = result.path;
-        item.addEventListener('click', () => selectResultSet(result.path));
+        name.addEventListener('click', () => selectResultSet(result.path));
         item.append(row);
         list.append(item);
     }
@@ -760,7 +916,11 @@ function renderResultSets(results) {
 function selectResultSet(path) {
     // Update active state
     document.querySelectorAll('.result-set-item').forEach(item => {
-        item.classList.toggle('active', item.dataset.path === path);
+        const active = item.dataset.path === path;
+        item.classList.toggle('active', active);
+        const button = item.querySelector('.result-set-name');
+        if (active) button.setAttribute('aria-current', 'true');
+        else button.removeAttribute('aria-current');
     });
 
     // Find result set
@@ -779,15 +939,8 @@ async function deleteResultSet(event, name) {
     try {
         await apiCall('/results/delete', 'POST', { name });
         showToast('Result set deleted', 'success');
-        await loadResults();
         state.currentResultSet = null;
-        const gallery = document.getElementById('image-gallery');
-        gallery.innerHTML = `
-            <div class="gallery-placeholder">
-                <i class="fas fa-images"></i>
-                <p>Select a result set to view images</p>
-            </div>
-        `;
+        await loadResults();
     } catch (error) {
         showToast(error.message, 'error');
     }
@@ -797,17 +950,14 @@ function renderGallery(images) {
     const gallery = document.getElementById('image-gallery');
 
     if (images.length === 0) {
-        gallery.innerHTML = `
-            <div class="gallery-placeholder">
-                <i class="fas fa-images"></i>
-                <p>No images in this result set</p>
-            </div>
-        `;
+        gallery.replaceChildren(emptyState('image', 'No images in this result set', 'Choose another result set to view its images.'));
         return;
     }
 
     gallery.replaceChildren(...images.map((image, index) => {
-        const item = element('div', 'gallery-item');
+        const item = element('button', 'gallery-item');
+        item.type = 'button';
+        item.setAttribute('aria-label', 'View ' + image.name);
         const thumbnail = element('img');
         thumbnail.src = resultImageUrl(image.path);
         thumbnail.alt = image.name;
@@ -830,13 +980,14 @@ function openLightbox(index) {
 
     const img = state.lightboxImages[index];
     image.src = resultImageUrl(img.path);
+    image.alt = img.name;
     info.textContent = `${img.name} (${index + 1}/${state.lightboxImages.length})`;
 
-    lightbox.classList.add('active');
+    lightbox.showModal();
 }
 
 function closeLightbox() {
-    document.getElementById('lightbox').classList.remove('active');
+    document.getElementById('lightbox').close();
 }
 
 function prevImage() {
@@ -855,6 +1006,7 @@ function updateLightboxImage() {
     const img = state.lightboxImages[state.lightboxIndex];
 
     image.src = resultImageUrl(img.path);
+    image.alt = img.name;
     info.textContent = `${img.name} (${state.lightboxIndex + 1}/${state.lightboxImages.length})`;
 }
 
@@ -869,11 +1021,13 @@ function initLightbox() {
 
     document.addEventListener('keydown', (e) => {
         const lightbox = document.getElementById('lightbox');
-        if (!lightbox.classList.contains('active')) return;
+        if (!lightbox.open) return;
 
-        if (e.key === 'Escape') closeLightbox();
-        if (e.key === 'ArrowLeft') prevImage();
-        if (e.key === 'ArrowRight') nextImage();
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (e.key === 'ArrowLeft') prevImage();
+            else nextImage();
+        }
     });
 }
 
@@ -953,7 +1107,7 @@ async function detectHardware() {
             recommendationsGrid.style.display = 'grid';
             error.style.display = 'none';
 
-            showToast('Hardware detected successfully!', 'success');
+            showToast('Hardware detected', 'success');
         } else {
             throw new Error(result.error || 'Detection failed');
         }
@@ -1019,7 +1173,7 @@ async function compareSettings() {
 
                     const status = element('span', matches ? 'badge success' : 'badge warning');
                     status.append(
-                        element('i', matches ? 'fas fa-check' : 'fas fa-exclamation'),
+                        symbol(matches ? 'check' : 'priority_high'),
                         matches ? ' Match' : ' Different'
                     );
                     const label = element('td');
@@ -1065,7 +1219,7 @@ async function applyAutoconfig() {
         });
 
         if (result.success) {
-            showToast(`✓ Auto-configuration applied! (${result.tier} tier)`, 'success');
+            showToast(`Recommendations applied (${result.tier} tier)`, 'success');
             // Reload settings
             await loadSettings();
         } else {
@@ -1096,7 +1250,7 @@ async function downloadAutoconfig() {
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
 
-            showToast('Configuration downloaded!', 'success');
+            showToast('Configuration downloaded', 'success');
         } else {
             throw new Error(result.error || 'Download failed');
         }
@@ -1135,13 +1289,15 @@ function initAutoConfig() {
 // Initialization
 // ============================================
 document.addEventListener('DOMContentLoaded', () => {
+    initAppearance();
+    initComparison();
+    initAutoConfig();
     initNavigation();
     initStatsStream();
     initLogsStream();
     initTrainingControls();
     initClearLogs();
     initSettingsControls();
-    initAutoConfig();
     initLightbox();
 
     // Initial data load
