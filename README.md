@@ -32,6 +32,8 @@ For training it uses the BSDS500 dataset.
     poetry install --no-root
     ```
 
+    The macOS Torch packages support Apple Silicon on macOS 14 or later. The Linux and Windows lock uses CUDA 12.6 wheels.
+
 ## Usage
 All configurations are made in the [settings.yaml](settings.yaml) file.
 

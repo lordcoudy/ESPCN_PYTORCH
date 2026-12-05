@@ -15,7 +15,8 @@ dependencies = [
     "pillow (>=13.0.0,<14.0.0)",
     "numpy (>=2.1.0,<3.0.0)",
     "optuna (>=4.2.1,<4.3.0)",
-    "progress (>=1.5,<2.0)"
+    "progress (>=1.5,<2.0)",
+    "psutil (>=5.9.0,<8.0.0)"
 ]
 
 
@@ -30,5 +31,11 @@ priority = "explicit"
 
 
 [tool.poetry.dependencies]
-torch = {source = "pytorch_cuda"}
-torchvision = {source = "pytorch_cuda"}
+torch = [
+    {source = "pytorch_cuda", markers = "sys_platform != 'darwin'"},
+    {source = "PyPI", markers = "sys_platform == 'darwin'"},
+]
+torchvision = [
+    {source = "pytorch_cuda", markers = "sys_platform != 'darwin'"},
+    {version = "0.29.1", source = "PyPI", markers = "sys_platform == 'darwin'"},
+]
