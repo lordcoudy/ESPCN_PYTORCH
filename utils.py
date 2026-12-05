@@ -199,16 +199,17 @@ def backPropagate(
     return False
 
 
-def train_step(settings, data, target, model, optimizer, iteration, num_batches):
+def train_step(settings, data, target, model, optimizer, iteration, loader):
     """Accumulate gradients and flush the last group even when it is short."""
     accumulation = settings.gradient_accumulation_steps
-    group_offset = (iteration - 1) % accumulation
-    group_size = min(accumulation, num_batches - iteration + group_offset + 1)
-    if group_offset == 0:
+    group_start = (iteration - 1) // accumulation * accumulation
+    group_end = min(group_start + accumulation, len(loader))
+    samples_in_group = min(group_end * loader.batch_size, len(loader.dataset)) - group_start * loader.batch_size
+    if iteration == group_start + 1:
         optimizer.zero_grad(set_to_none=True)
     loss = calculateLoss(settings, data, target, model)
     stepped = backPropagate(
-        settings, loss / group_size, optimizer, should_step=group_offset + 1 == group_size
+        settings, loss * (data.size(0) / samples_in_group), optimizer, should_step=iteration == group_end
     )
     return loss.item(), stepped
 

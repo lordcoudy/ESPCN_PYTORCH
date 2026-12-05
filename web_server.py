@@ -7,7 +7,6 @@ import json
 import multiprocessing
 import os
 import platform
-import queue
 import shutil
 import signal
 import subprocess
@@ -15,10 +14,11 @@ import sys
 import threading
 import time
 import warnings
+from collections import deque
 from datetime import datetime
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.parse import urlsplit
 
 # Suppress multiprocessing semaphore warnings on macOS
@@ -37,6 +37,8 @@ from flask import (Flask, Response, abort, jsonify, render_template, request,
                    send_from_directory)
 from werkzeug.exceptions import HTTPException
 
+from custom_logger import PROGRESS_PREFIX
+
 # Initialize Flask app
 app = Flask(__name__, 
             template_folder='web/templates',
@@ -50,7 +52,15 @@ RESULTS_DIR = 'results'
 LOGS_DIR = 'logs'
 IMAGE_TYPES = {'.png', '.jpg', '.jpeg'}
 
-# Global state for training
+INITIAL_PROGRESS = {
+    'current_epoch': 0,
+    'total_epochs': 0,
+    'current_loss': 0,
+    'psnr': 0,
+    'best_psnr': 0,
+    'eta': None,
+}
+
 training_state = {
     'is_running': False,
     'is_paused': False,
@@ -58,19 +68,11 @@ training_state = {
     'process': None,
     'start_time': None,
     'elapsed': 0.0,
-    'progress': {
-        'current_epoch': 0,
-        'total_epochs': 0,
-        'current_loss': 0,
-        'psnr': 0,
-        'best_psnr': 0,
-        'eta': None,
-        'message': 'Idle'
-    },
-    'logs': []
+    'progress': dict(INITIAL_PROGRESS, message='Idle'),
+    'logs': deque(maxlen=500),
+    'last_log_id': 0,
 }
 
-log_queue = queue.Queue(maxsize=1000)
 training_lock = threading.Lock()
 
 
@@ -365,164 +367,102 @@ def start_training_process(mode, overrides, *, message=None, busy_message='Anoth
         return jsonify({'success': True, 'message': message or f'{effective_mode.capitalize()} started'})
 
 
-def run_training_process(mode, settings):
-    """Run training/demo in a subprocess and capture output."""
-    training_state['elapsed'] = 0.0
-    training_state['start_time'] = time.time()
-    training_state['mode'] = mode
-    training_state['progress']['current_epoch'] = 0
-    training_state['progress']['psnr'] = 0
-    training_state['progress']['best_psnr'] = 0
-    training_state['progress']['current_loss'] = 0
-    training_state['progress']['message'] = 'Starting tuning...' if mode == 'tune' else f'Starting {mode}...'
-    training_state['logs'] = []
-
-    try:
-        trials = settings.get('trials', 0)
-
-        # Initialize total_epochs for UI progress bar
-        if mode == 'tune' and trials:
-            training_state['progress']['total_epochs'] = trials
-        elif mode == 'demo':
-            def count_demo_items(cfg):
-                input_path = cfg.get('input_path') or ''
-                cycles = cfg.get('cycles', 1)
-                if os.path.isfile(input_path):
-                    return 1
-                search_dir = input_path if os.path.isdir(input_path) else './dataset/BSDS500/images/test/'
-                images = [f for f in os.listdir(search_dir) if f.lower().endswith(('.png', '.jpg', '.jpeg'))]
-                return min(len(images), cycles) if images else 0
-
-            training_state['progress']['total_epochs'] = count_demo_items(settings)
-        else:
-            training_state['progress']['total_epochs'] = settings.get('epochs_number', settings.get('epoch', 0))
-        
-        # Run the main script with unbuffered output
-        env = os.environ.copy()
-        env['PYTHONUNBUFFERED'] = '1'
-        with subprocess.Popen(
-            [sys.executable, '-u', 'main.py'],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            cwd=os.getcwd(),
-            env=env
-        ) as process:
-            training_state['process'] = process
-            training_state['logs'].append({
-                'timestamp': datetime.now().isoformat(),
-                'message': f'Process started (PID: {process.pid})'
-            })
-
-            for line in process.stdout:
-                training_state['logs'].append({
-                    'timestamp': datetime.now().isoformat(),
-                    'message': line.strip()
-                })
-                parse_training_log(line)
-
-                # Keep only last 500 log entries
-                if len(training_state['logs']) > 500:
-                    training_state['logs'] = training_state['logs'][-500:]
-        
-    except Exception as e:
+def append_job_log(message):
+    with training_lock:
+        training_state['last_log_id'] += 1
         training_state['logs'].append({
+            'id': training_state['last_log_id'],
             'timestamp': datetime.now().isoformat(),
-            'message': f'Error: {str(e)}'
+            'message': message,
         })
+
+
+def update_job_progress(line):
+    """Update status from a structured worker record."""
+    if not line.startswith(PROGRESS_PREFIX):
+        return False
+    try:
+        record = json.loads(line[len(PROGRESS_PREFIX):])
+        mode = record['mode']
+        progress = record['progress']
+    except (KeyError, ValueError, TypeError):
+        return False
+    if mode not in ('train', 'tune', 'demo') or not isinstance(progress, dict):
+        return False
+
+    with training_lock:
+        if training_state['start_time'] is not None:
+            training_state['mode'] = mode
+            current = training_state['progress']
+            current.update({key: value for key, value in progress.items() if key in current})
+    return True
+
+
+def run_training_process(mode, settings):
+    """Run the job with the settings captured when it was started."""
+    total = settings.get('trials', 0) if mode == 'tune' else settings.get('epochs_number', 0)
+    with training_lock:
+        training_state['elapsed'] = 0.0
+        training_state['start_time'] = time.time()
+        training_state['mode'] = mode
+        training_state['progress'] = dict(
+            INITIAL_PROGRESS, message=f'Starting {mode}...', total_epochs=0 if mode == 'demo' else total
+        )
+        training_state['logs'].clear()
+
+    return_code = None
+    try:
+        with TemporaryDirectory(prefix='espcn-job-') as directory:
+            snapshot = Path(directory) / 'settings.yaml'
+            with snapshot.open('w', encoding='utf-8') as stream:
+                yaml.safe_dump(settings, stream)
+            env = dict(os.environ, ESPCN_SETTINGS_FILE=str(snapshot), ESPCN_REPORT_PROGRESS='1')
+
+            with subprocess.Popen(
+                [sys.executable, '-u', 'main.py'],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors='replace',
+                env=env,
+            ) as process:
+                with training_lock:
+                    training_state['process'] = process
+                append_job_log(f'Process started (PID: {process.pid})')
+                for line in process.stdout:
+                    line = line.strip()
+                    if not update_job_progress(line):
+                        append_job_log(line)
+                return_code = process.wait()
+    except Exception as error:
+        append_job_log(f'Error: {error}')
     finally:
         with training_lock:
             if training_state['start_time'] is None:
-                training_state['progress']['message'] = 'Stopped by user'
+                message = 'Stopped by user'
             else:
                 training_state['elapsed'] = _current_elapsed_time()
-                training_state['progress']['message'] = (
-                    'Tuning completed' if training_state['mode'] == 'tune' else 'Completed'
-                )
+                if return_code is None:
+                    message = 'Failed to run job'
+                elif return_code != 0:
+                    message = f'Failed (exit {return_code})'
+                else:
+                    message = 'Tuning completed' if training_state['mode'] == 'tune' else 'Completed'
+            training_state['progress']['message'] = message
             training_state['is_running'] = False
             training_state['start_time'] = None
             training_state['process'] = None
 
 
-def parse_training_log(line):
-    """Parse training log line to extract progress information."""
-    global training_state
-    import re
-    
-    line = line.strip()
-
-    # Track stage transitions
-    if 'Tuning mode' in line:
-        training_state['mode'] = 'tune'
-        training_state['progress']['message'] = 'Tuning in progress...'
-    if 'Training mode' in line:
-        training_state['mode'] = 'train'
-        training_state['progress']['current_epoch'] = 0
-        training_state['progress']['psnr'] = 0
-        training_state['progress']['best_psnr'] = 0
-        training_state['progress']['message'] = 'Training in progress...'
-    if 'Demo mode' in line:
-        training_state['mode'] = 'demo'
-        training_state['progress']['message'] = 'Demo in progress...'
-
-    # Parse tuning progress: "Tuning trial X/Y"
-    tune_match = re.search(r'Tuning\s+trial\s+(\d+)(?:/(\d+))?', line, re.IGNORECASE)
-    if tune_match:
-        trial_num = int(tune_match.group(1))
-        training_state['progress']['current_epoch'] = trial_num
-        if tune_match.group(2):
-            training_state['progress']['total_epochs'] = int(tune_match.group(2))
-        total_trials = training_state['progress'].get('total_epochs') or '?'
-        training_state['progress']['message'] = f"Tuning trial {trial_num}/{total_trials}"
-
-    # Parse demo progress: "Demo progress X/Y"
-    demo_match = re.search(r'Demo\s+progress\s+(\d+)/(\d+)', line, re.IGNORECASE)
-    if demo_match:
-        current = int(demo_match.group(1))
-        total = int(demo_match.group(2))
-        training_state['mode'] = 'demo'
-        training_state['progress']['current_epoch'] = current
-        training_state['progress']['total_epochs'] = total
-        training_state['progress']['message'] = f"Demo {current}/{total}"
-    
-    # Parse epoch information: "Epoch 1/2000 | Train Loss: 0.123... | Val Loss: 0.456..."
-    epoch_match = re.search(r'Epoch\s+(\d+)/(\d+)\s*\|', line)
-    if epoch_match:
-        training_state['progress']['current_epoch'] = int(epoch_match.group(1))
-        training_state['progress']['total_epochs'] = int(epoch_match.group(2))
-    
-    # Parse train loss from epoch line: "Train Loss: 0.000123456789"
-    train_loss_match = re.search(r'Train\s+Loss:\s*([\d.e+-]+)', line)
-    if train_loss_match:
-        try:
-            training_state['progress']['current_loss'] = float(train_loss_match.group(1))
-        except ValueError:
-            pass
-    
-    # Parse PSNR: "Avg. PSNR: 25.123456789012 dB"
-    psnr_match = re.search(r'Avg\.\s*PSNR:\s*([\d.]+)\s*dB', line)
-    if psnr_match:
-        try:
-            psnr = float(psnr_match.group(1))
-            training_state['progress']['psnr'] = psnr
-            if psnr > training_state['progress']['best_psnr']:
-                training_state['progress']['best_psnr'] = psnr
-        except ValueError:
-            pass
-    
-    # Parse upscale factor and epochs from initial log: "Upscale factor: 2 | Epochs: 2000"
-    init_match = re.search(r'Upscale\s+factor:\s*(\d+)\s*\|\s*Epochs:\s*(\d+)', line)
-    if init_match:
-        training_state['progress']['total_epochs'] = int(init_match.group(2))
-        training_state['progress']['message'] = f"Initializing {init_match.group(1)}x model..."
-    
-    # Update message when training is in progress
-    if training_state['progress']['current_epoch'] > 0:
-        training_state['progress']['message'] = (
-            f"Epoch {training_state['progress']['current_epoch']}/{training_state['progress']['total_epochs']} "
-            f"- PSNR: {training_state['progress']['psnr']:.4f} dB"
-        )
+def job_status():
+    with training_lock:
+        return {
+            'is_running': training_state['is_running'],
+            'is_paused': training_state['is_paused'],
+            'mode': training_state['mode'],
+            'progress': training_state['progress'].copy(),
+            'elapsed_time': _current_elapsed_time(),
+        }
 
 
 # ============== API Routes ==============
@@ -575,12 +515,7 @@ def api_stats_stream():
     def generate():
         while True:
             stats = get_system_stats()
-            stats['training'] = {
-                'is_running': training_state['is_running'],
-                'mode': training_state['mode'],
-                'progress': training_state['progress'],
-                'elapsed_time': _current_elapsed_time()
-            }
+            stats['training'] = job_status()
             yield f"data: {json.dumps(stats)}\n\n"
             time.sleep(1)
     
@@ -680,6 +615,8 @@ def api_stop_training():
         process = training_state['process']
         if process is None:
             return jsonify({'success': False, 'message': 'Process is starting'}), 409
+        if process.poll() is not None:
+            return jsonify({'success': False, 'message': 'Process has already exited'}), 409
         process.terminate()
         training_state['elapsed'] = _current_elapsed_time()
         training_state['start_time'] = None
@@ -691,34 +628,34 @@ def api_stop_training():
 @app.route('/api/training/status', methods=['GET'])
 def api_training_status():
     """Get current training status."""
-    return jsonify({
-        'is_running': training_state['is_running'],
-        'is_paused': training_state['is_paused'],
-        'mode': training_state['mode'],
-        'progress': training_state['progress'],
-        'elapsed_time': _current_elapsed_time()
-    })
+    return jsonify(job_status())
 
 
 @app.route('/api/training/logs', methods=['GET'])
 def api_training_logs():
     """Get training logs."""
-    limit = request.args.get('limit', 100, type=int)
-    return jsonify(training_state['logs'][-limit:])
+    limit = max(0, request.args.get('limit', 100, type=int))
+    with training_lock:
+        logs = list(training_state['logs'])
+    return jsonify(logs[max(0, len(logs) - limit):])
 
 
 @app.route('/api/training/logs/stream')
 def api_logs_stream():
     """Server-sent events stream for real-time logs."""
+    cursor = request.headers.get('Last-Event-ID', 0, type=int)
+    with training_lock:
+        if not 0 <= cursor <= training_state['last_log_id']:
+            cursor = 0
+
     def generate():
-        last_count = 0
+        last_id = cursor
         while True:
-            current_count = len(training_state['logs'])
-            if current_count > last_count:
-                new_logs = training_state['logs'][last_count:]
-                for log in new_logs:
-                    yield f"data: {json.dumps(log)}\n\n"
-                last_count = current_count
+            with training_lock:
+                new_logs = [log for log in training_state['logs'] if log['id'] > last_id]
+            for log in new_logs:
+                last_id = log['id']
+                yield f"id: {last_id}\ndata: {json.dumps(log)}\n\n"
             time.sleep(0.5)
     
     return Response(generate(), mimetype='text/event-stream')

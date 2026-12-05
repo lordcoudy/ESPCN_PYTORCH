@@ -12,7 +12,7 @@ from PIL.Image import Resampling
 from torchvision.transforms import ToTensor
 from torchvision.transforms.v2 import ToPILImage
 
-from custom_logger import get_logger
+from custom_logger import get_logger, report_progress
 from data import download_bsd500
 from utils import BEST_CHECKPOINT_FILE, load_checkpoint_weights, measure_time
 
@@ -162,6 +162,7 @@ def run(settings) -> None:
         # Single image
         logger.info("Demo progress 1/1")
         process_image(input_path, settings, model, output_path)
+        report_progress('demo', current_epoch=1, total_epochs=1, message='Demo 1/1')
     else:
         # Directory of images
         if not input_path.is_dir() and input_path == Path('./dataset/BSDS500/images/test/'):
@@ -195,6 +196,9 @@ def run(settings) -> None:
             input_image = os.path.join(input_dir, filename)
             logger.info(f"Demo progress {idx+1}/{max_images}")
             process_image(input_image, settings, model, output_path)
+            report_progress(
+                'demo', current_epoch=idx + 1, total_epochs=max_images, message=f"Demo {idx + 1}/{max_images}"
+            )
         
         if bar:
             bar.finish()

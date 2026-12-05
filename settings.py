@@ -1,4 +1,5 @@
 import multiprocessing
+import os
 from functools import cache
 from os.path import join
 
@@ -21,7 +22,8 @@ from data import (get_test_set, get_training_set, get_validation_set,
 
 class Settings:
     def __init__(self):
-        with open("settings.yaml", 'r') as stream:
+        settings_path = os.environ.get("ESPCN_SETTINGS_FILE", "settings.yaml")
+        with open(settings_path, encoding='utf-8') as stream:
             self.dictionary = yaml.safe_load(stream)
         if not isinstance(self.dictionary, dict):
             raise ValueError("settings.yaml must contain a mapping")

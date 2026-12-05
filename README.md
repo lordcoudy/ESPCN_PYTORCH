@@ -27,7 +27,7 @@ For training it uses the BSDS500 dataset.
     ```
 
 
-3. Create a virtual environment and install dependencies:
+3. Install dependencies with Python 3.13 or 3.14 (excluding 3.14.1).
     ```bash
     poetry install --no-root
     ```

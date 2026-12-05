@@ -6,7 +6,7 @@ import progress.bar
 import torch
 from torch.profiler import ProfilerActivity
 
-from custom_logger import get_logger
+from custom_logger import get_logger, report_progress
 from utils import (
     calculate_ssim, checkpoint, export_model, get_params, load_checkpoint_weights,
     measure_time, prune_model, record_best_checkpoint, train_step,
@@ -59,6 +59,7 @@ def test(settings, bar=None, epoch=None, *, model=None):
 def train_model(settings):
     """Select checkpoints on validation and test the best checkpoint once."""
     best_psnr = -float('inf')
+    last_meaningful_psnr = -float('inf')
     best_val_loss = float('inf')
     best_checkpoint = None
     patience_counter = early_stop_counter = 0
@@ -66,6 +67,10 @@ def train_model(settings):
     prev_train_loss = prev_val_loss = float('inf')
     train_batches = len(settings.training_data_loader)
     val_batches = len(settings.validation_data_loader)
+    report_progress(
+        'train', message='Training in progress', current_epoch=0, total_epochs=settings.epochs_number,
+        current_loss=0, psnr=0, best_psnr=0,
+    )
     bar = None
     if settings.show_progress_bar:
         bar = progress.bar.IncrementalBar(
@@ -99,7 +104,8 @@ def train_model(settings):
                     target = target.to(memory_format=torch.channels_last)
 
                 loss, stepped = train_step(
-                    settings, data, target, settings.model, settings.optimizer, iteration, train_batches
+                    settings, data, target, settings.model, settings.optimizer, iteration,
+                    settings.training_data_loader,
                 )
                 epoch_loss += loss
                 if stepped and settings.scheduler_enabled:
@@ -132,12 +138,19 @@ def train_model(settings):
 
             has_reached_target |= val_psnr >= settings.target_min_psnr
             improved = val_psnr > best_psnr
-            if val_psnr > best_psnr + settings.psnr_delta:
+            if val_psnr > last_meaningful_psnr + settings.psnr_delta:
+                last_meaningful_psnr = val_psnr
                 patience_counter = 0
             else:
                 patience_counter += 1
             if improved:
                 best_psnr = val_psnr
+            report_progress(
+                'train', current_epoch=epoch, total_epochs=settings.epochs_number,
+                current_loss=avg_train_loss if isfinite(avg_train_loss) else None,
+                psnr=val_psnr, best_psnr=best_psnr,
+                message=f"Epoch {epoch}/{settings.epochs_number} · Validation PSNR {val_psnr:.2f} dB",
+            )
 
             if val_loss < best_val_loss:
                 best_val_loss = val_loss

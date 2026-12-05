@@ -260,26 +260,26 @@ function updateGPUInfo(gpu) {
 
 function updateTrainingStatus(training) {
     const statusEl = document.getElementById('training-status');
+    const progress = training.progress;
     const startBtn = document.getElementById('btn-start-training');
     const stopBtn = document.getElementById('btn-stop-training');
     const startBtn2 = document.getElementById('btn-start-training-2');
 
     if (training.is_running) {
-        statusEl.textContent = training.mode ? training.mode.charAt(0).toUpperCase() + training.mode.slice(1) : 'Running';
+        statusEl.textContent = progress.message || 'Running';
         statusEl.style.color = 'var(--accent-success)';
         startBtn.disabled = true;
         startBtn2.disabled = true;
         stopBtn.disabled = false;
     } else {
-        statusEl.textContent = 'Idle';
-        statusEl.style.color = '';
+        statusEl.textContent = progress.message || 'Idle';
+        statusEl.style.color = statusEl.textContent.startsWith('Failed') ? 'var(--accent-danger)' : '';
         startBtn.disabled = false;
         startBtn2.disabled = false;
         stopBtn.disabled = true;
     }
 
     // Update progress
-    const progress = training.progress;
     document.getElementById('current-epoch').textContent =
         `${progress.current_epoch} / ${progress.total_epochs || '-'}`;
     document.getElementById('current-psnr').textContent =
@@ -290,11 +290,9 @@ function updateTrainingStatus(training) {
         formatTime(training.elapsed_time || 0);
 
     // Epoch progress bar
-    if (progress.total_epochs > 0) {
-        const percent = (progress.current_epoch / progress.total_epochs * 100).toFixed(1);
-        document.getElementById('epoch-progress-bar').style.width = percent + '%';
-        document.getElementById('epoch-progress-text').textContent = percent + '%';
-    }
+    const percent = progress.total_epochs > 0 ? (progress.current_epoch / progress.total_epochs * 100).toFixed(1) : 0;
+    document.getElementById('epoch-progress-bar').style.width = percent + '%';
+    document.getElementById('epoch-progress-text').textContent = percent + '%';
 }
 
 function updateSystemInfo(system) {
@@ -360,7 +358,7 @@ function initTrainingControls() {
 
     // Start Training button (Training tab)
     document.getElementById('btn-start-training-2').addEventListener('click', async () => {
-        await saveTrainingConfig();
+        if (!await saveTrainingConfig()) return;
         try {
             const { tuning, trials } = getTuningFormValues();
             const payload = { mode: 'train' };
@@ -467,6 +465,7 @@ async function saveTrainingConfig() {
         settings.preload = document.getElementById('train-preload').checked;
         if (settings.preload) {
             settings.preload_path = document.getElementById('train-preload-path').value;
+            if (!settings.preload_path) throw new Error('Choose a checkpoint to preload');
         }
 
         // Device settings
@@ -477,16 +476,37 @@ async function saveTrainingConfig() {
         }
 
         await apiCall('/settings', 'POST', settings);
+        state.settings = settings;
         showToast('Configuration saved!', 'success');
+        return true;
     } catch (error) {
-        showToast('Failed to save configuration', 'error');
+        showToast(error.message || 'Failed to save configuration', 'error');
+        return false;
     }
+}
+
+function selectPreloadPath(path) {
+    const select = document.getElementById('train-preload-path');
+    if (path && !Array.from(select.options).some(option => option.value === path)) {
+        const option = document.createElement('option');
+        option.value = path;
+        option.textContent = path;
+        select.appendChild(option);
+    }
+    select.value = path || '';
+}
+
+function updatePreloadForm(settings) {
+    document.getElementById('train-preload').checked = Boolean(settings.preload);
+    document.getElementById('preload-path-group').style.display = settings.preload ? 'block' : 'none';
+    selectPreloadPath(settings.preload_path);
 }
 
 async function loadModelOptions() {
     try {
         const models = await apiCall('/models');
         const select = document.getElementById('train-preload-path');
+        const selected = select.value;
         select.innerHTML = '<option value="">Select a model...</option>';
 
         models.forEach(model => {
@@ -497,6 +517,7 @@ async function loadModelOptions() {
                 select.appendChild(option);
             });
         });
+        selectPreloadPath(selected);
     } catch (error) {
         console.error('Failed to load models:', error);
     }
@@ -561,6 +582,7 @@ async function loadSettings() {
 
         // Update training form
         updateTrainingForm(settings);
+        if (settings.preload) await loadModelOptions();
     } catch (error) {
         showToast('Failed to load settings', 'error');
     }
@@ -589,8 +611,7 @@ function updateTrainingForm(settings) {
     // Show/hide conditional fields
     document.getElementById('prune-amount-group').style.display =
         settings.pruning ? 'block' : 'none';
-    document.getElementById('preload-path-group').style.display =
-        settings.preload ? 'block' : 'none';
+    updatePreloadForm(settings);
 
     // Device
     if (settings.cuda) {
@@ -682,6 +703,8 @@ function renderModels(models) {
 async function loadModel(path) {
     try {
         await apiCall('/model/load', 'POST', { model_path: path });
+        state.settings = { ...state.settings, preload: true, preload_path: path };
+        updatePreloadForm(state.settings);
         showToast('Model path set! Ready for demo or continued training.', 'success');
     } catch (error) {
         showToast('Failed to set model path', 'error');

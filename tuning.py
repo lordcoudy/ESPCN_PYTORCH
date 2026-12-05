@@ -3,7 +3,7 @@ import torch
 from optuna.pruners import MedianPruner
 from optuna.samplers import TPESampler
 
-from custom_logger import get_logger
+from custom_logger import get_logger, report_progress
 from utils import measure_time, train_step
 
 logger = get_logger('tuning')
@@ -13,7 +13,6 @@ def train_model_with_pruning(settings, dataloader, val_dataloader, model, optimi
     """Train a trial for one epoch and return its mean validation loss."""
     model.train()
     epoch_loss = 0.0
-    batches = len(dataloader)
     for iteration, (data, target) in enumerate(dataloader, 1):
         data = data.to(settings.device, non_blocking=True)
         target = target.to(settings.device, non_blocking=True)
@@ -21,7 +20,7 @@ def train_model_with_pruning(settings, dataloader, val_dataloader, model, optimi
             data = data.to(memory_format=torch.channels_last)
             target = target.to(memory_format=torch.channels_last)
 
-        loss, _ = train_step(settings, data, target, model, optimizer, iteration, batches)
+        loss, _ = train_step(settings, data, target, model, optimizer, iteration, dataloader)
         epoch_loss += loss
         if iteration % 4 == 0:
             trial.report(epoch_loss / iteration, iteration)
@@ -50,6 +49,9 @@ def objective(trial, settings, train_loaders):
     message = f"Tuning trial {trial.number + 1}/{settings.trials}"
     logger.info(message)
     print(message, flush=True)
+    report_progress(
+        'tune', message=message, current_epoch=trial.number + 1, total_epochs=settings.trials
+    )
 
     lr = trial.suggest_float('lr', 1e-5, 1e-2, log=True)
     batch_size = trial.suggest_categorical('batch_size', [16, 32, 64])

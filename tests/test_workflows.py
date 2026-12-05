@@ -13,7 +13,7 @@ import demo
 import training
 from settings import Settings
 from tuning import tune
-from utils import BEST_CHECKPOINT_FILE, export_model
+from utils import BEST_CHECKPOINT_FILE, checkpoint, export_model, record_best_checkpoint, train_step
 
 
 class TrainingWorkflowTests(unittest.TestCase):
@@ -93,7 +93,6 @@ class TrainingWorkflowTests(unittest.TestCase):
         self.assertEqual(type(settings.optimizer).__name__, best["optimizer"])
         self.assertEqual(settings.scheduler.total_steps, settings.epochs_number)
 
-        from utils import checkpoint, record_best_checkpoint
         recorded = checkpoint(settings, settings.model, 1)
         record_best_checkpoint(recorded)
         with patch("settings.get_training_set") as dataset:
@@ -111,6 +110,25 @@ class TrainingWorkflowTests(unittest.TestCase):
         data = torch.rand(1, 1, 12, 12)
         with torch.inference_mode():
             torch.testing.assert_close(restored(data), model(data))
+
+    def test_uneven_accumulation_matches_a_single_batch(self):
+        settings = SimpleNamespace(
+            device=torch.device("cpu"), criterion=torch.nn.MSELoss(), scaler=None,
+            gradient_accumulation_steps=2,
+        )
+        data = torch.ones(3, 1, 1, 1)
+        targets = torch.tensor([0.1, 0.1, 0.7]).reshape_as(data)
+        parameters = []
+        for batch_size in (2, 3):
+            model = torch.nn.Conv2d(1, 1, 1, bias=False)
+            with torch.no_grad():
+                model.weight.zero_()
+            optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+            loader = DataLoader(TensorDataset(data, targets), batch_size=batch_size)
+            for iteration, (batch, target) in enumerate(loader, 1):
+                train_step(settings, batch, target, model, optimizer, iteration, loader)
+            parameters.append(model.weight.detach())
+        torch.testing.assert_close(*parameters)
 
     def test_psnr_average_is_independent_of_batch_size(self):
         inputs = torch.zeros(2, 1, 16, 16)
