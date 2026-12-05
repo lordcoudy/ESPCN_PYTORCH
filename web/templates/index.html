@@ -3,234 +3,269 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ESPCN PyTorch - Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="description" content="ESPCN image super-resolution training, inference, and system monitoring.">
+    <title>ESPCN · Super-resolution workspace</title>
+    <link rel="icon" type="image/png" href="/static/img/favicon.png">
     <link rel="stylesheet" href="/static/css/style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.3.2/js-yaml.min.js"
         integrity="sha384-uwLg6oO8ZhFG2SuQfgmkMtosjtrFYlkPspa/cXS+b3D8GLRTHMDl/mTwqImdlKQO"
         crossorigin="anonymous"></script>
 </head>
 
 <body>
-    <div class="app-container">
-        <!-- Sidebar Navigation -->
-        <nav class="sidebar">
-            <div class="sidebar-header">
-                <h1><i class="fas fa-brain"></i> ESPCN</h1>
-                <span class="version">PyTorch</span>
-            </div>
-            <ul class="nav-menu">
-                <li class="nav-item active" data-tab="dashboard">
-                    <i class="fas fa-chart-line"></i>
-                    <span>Dashboard</span>
-                </li>
-                <li class="nav-item" data-tab="autoconfig">
-                    <i class="fas fa-wand-magic-sparkles"></i>
-                    <span>Auto-Config</span>
-                </li>
-                <li class="nav-item" data-tab="training">
-                    <i class="fas fa-dumbbell"></i>
-                    <span>Training</span>
-                </li>
-                <li class="nav-item" data-tab="settings">
-                    <i class="fas fa-cog"></i>
-                    <span>Settings</span>
-                </li>
-                <li class="nav-item" data-tab="models">
-                    <i class="fas fa-cube"></i>
-                    <span>Models</span>
-                </li>
-                <li class="nav-item" data-tab="results">
-                    <i class="fas fa-images"></i>
-                    <span>Results</span>
-                </li>
-                <li class="nav-item" data-tab="system">
-                    <i class="fas fa-server"></i>
-                    <span>System</span>
-                </li>
-            </ul>
-            <div class="sidebar-footer">
-                <div class="status-indicator">
-                    <span class="status-dot" id="server-status"></span>
-                    <span>Server Status</span>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="app-header">
+        <div class="app-header-inner">
+            <a class="brand" href="#dashboard" aria-label="ESPCN overview">
+                <span class="brand-mark" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span>
+                </span>
+                <span class="brand-text"><strong>ESPCN</strong><small>Super-resolution</small></span>
+            </a>
+            <div class="app-tools">
+                <span class="status-indicator" id="server-connection" data-status="connecting" role="status">
+                    <span class="status-dot" id="server-status" aria-hidden="true"></span>
+                    <span id="server-status-text">Connecting</span>
+                </span>
+                <div class="appearance-control">
+                    <span class="symbol" aria-hidden="true">contrast</span>
+                    <select id="appearance" aria-label="Appearance">
+                        <option value="system">System</option>
+                        <option value="light">Light</option>
+                        <option value="dark">Dark</option>
+                    </select>
+                    <span class="symbol appearance-chevron" aria-hidden="true">expand_more</span>
                 </div>
+            </div>
+        </div>
+    </header>
+
+    <div class="app-container">
+        <nav class="sidebar" aria-label="Workspace">
+            <div class="nav-menu primary-nav">
+                <a class="nav-item active" data-tab="dashboard" href="#dashboard" aria-current="page">
+                    <span class="nav-icon symbol" aria-hidden="true">space_dashboard</span>
+                    <span class="nav-label">Overview</span>
+                </a>
+                <a class="nav-item" data-tab="training" href="#training">
+                    <span class="nav-icon symbol" aria-hidden="true">model_training</span>
+                    <span class="nav-label">Training</span>
+                </a>
+                <a class="nav-item" data-tab="models" href="#models">
+                    <span class="nav-icon symbol" aria-hidden="true">view_in_ar</span>
+                    <span class="nav-label">Models</span>
+                </a>
+                <a class="nav-item" data-tab="results" href="#results">
+                    <span class="nav-icon symbol" aria-hidden="true">photo_library</span>
+                    <span class="nav-label">Results</span>
+                </a>
+                <button class="nav-item more-nav" id="more-nav" type="button" aria-controls="workspace-tools" aria-expanded="false">
+                    <span class="nav-icon symbol" aria-hidden="true">more_horiz</span>
+                    <span class="nav-label">More</span>
+                </button>
+            </div>
+            <div class="nav-menu secondary-nav" id="workspace-tools">
+                <a class="nav-item" data-tab="autoconfig" href="#autoconfig">
+                    <span class="nav-icon symbol" aria-hidden="true">auto_fix_high</span>
+                    <span class="nav-label">Auto-config</span>
+                </a>
+                <a class="nav-item" data-tab="settings" href="#settings">
+                    <span class="nav-icon symbol" aria-hidden="true">settings</span>
+                    <span class="nav-label">Settings</span>
+                </a>
+                <a class="nav-item" data-tab="system" href="#system">
+                    <span class="nav-icon symbol" aria-hidden="true">memory</span>
+                    <span class="nav-label">System</span>
+                </a>
             </div>
         </nav>
 
-        <!-- Main Content -->
-        <main class="main-content">
-            <!-- Dashboard Tab -->
-            <section class="tab-content active" id="dashboard-tab">
-                <div class="page-header">
-                    <h2>Dashboard</h2>
-                    <p>Overview of training progress and system resources</p>
+        <main class="main-content" id="main-content" tabindex="-1">
+            <section class="tab-content active" id="dashboard-tab" aria-labelledby="overview-title">
+                <div class="page-header overview-header">
+                    <h2 id="overview-title">Overview</h2>
                 </div>
 
-                <div class="stats-grid">
-                    <div class="stat-card">
-                        <div class="stat-icon cpu"><i class="fas fa-microchip"></i></div>
-                        <div class="stat-info">
-                            <span class="stat-label">CPU Usage</span>
-                            <span class="stat-value" id="cpu-usage">0%</span>
-                            <div class="progress-bar">
-                                <div class="progress" id="cpu-progress"></div>
+                <section class="training-overview" aria-labelledby="start-run-title">
+                    <div class="training-overview-content">
+                        <span class="hero-icon symbol" aria-hidden="true">model_training</span>
+                        <h3 id="start-run-title">Train a model</h3>
+                        <dl class="run-settings" aria-label="Current training configuration">
+                            <div><dt>Scale</dt><dd id="overview-scale">—</dd></div>
+                            <div><dt>Epochs</dt><dd id="overview-epochs">—</dd></div>
+                            <div><dt>Batch</dt><dd id="overview-batch">—</dd></div>
+                        </dl>
+                        <div class="action-buttons">
+                            <button class="btn btn-primary" type="button" id="btn-start-training">
+                                <span class="symbol" aria-hidden="true">play_arrow</span> Start training
+                            </button>
+                            <button class="btn btn-danger" type="button" id="btn-stop-training" hidden disabled>
+                                <span class="symbol" aria-hidden="true">stop_circle</span> Stop training
+                            </button>
+                            <button class="btn btn-secondary" type="button" id="btn-run-demo">
+                                <span class="symbol" aria-hidden="true">image</span> Run demo
+                            </button>
+                            <button class="btn btn-text" type="button" id="btn-tune">
+                                <span class="symbol" aria-hidden="true">tune</span> Tune
+                            </button>
+                        </div>
+                    </div>
+                    <figure class="detail-preview">
+                        <div class="comparison-image" id="comparison-image">
+                            <img class="comparison-reference" src="/static/img/lupine-reference.webp"
+                                alt="Violet lupines on the shore of a mountain lake" fetchpriority="high">
+                            <img class="comparison-low" src="/static/img/lupine-low.webp" alt="" aria-hidden="true">
+                            <span class="comparison-caption caption-low">Low resolution</span>
+                            <span class="comparison-caption caption-reference">Reference</span>
+                            <div class="comparison-divider" aria-hidden="true">
+                                <span class="symbol">compare_arrows</span>
+                            </div>
+                            <input type="range" id="comparison-slider" min="0" max="100" value="43"
+                                aria-label="Compare low-resolution sample and reference">
+                        </div>
+                    </figure>
+                </section>
+
+                <section class="resource-panel card" aria-labelledby="resource-title">
+                    <header class="card-header">
+                        <h3 id="resource-title">Compute resources</h3>
+                        <a class="btn btn-text" href="#system">System details <span class="symbol" aria-hidden="true">arrow_forward</span></a>
+                    </header>
+                    <div class="resource-grid">
+                        <div class="resource-stat">
+                            <span class="resource-icon symbol" aria-hidden="true">memory</span>
+                            <div class="resource-stat-content">
+                                <div class="resource-stat-heading"><span>CPU</span><strong id="cpu-usage">—</strong></div>
+                                <div class="progress-bar" id="cpu-track" role="progressbar" aria-label="CPU usage" aria-valuemin="0" aria-valuemax="100">
+                                    <div class="progress" id="cpu-progress"></div>
+                                </div>
+                                <span class="resource-meta" id="cpu-summary">—</span>
+                            </div>
+                        </div>
+                        <div class="resource-stat">
+                            <span class="resource-icon symbol" aria-hidden="true">developer_board</span>
+                            <div class="resource-stat-content">
+                                <div class="resource-stat-heading"><span>Memory</span><strong id="memory-usage">—</strong></div>
+                                <div class="progress-bar" id="memory-track" role="progressbar" aria-label="Memory usage" aria-valuemin="0" aria-valuemax="100">
+                                    <div class="progress" id="memory-progress"></div>
+                                </div>
+                                <span class="resource-meta" id="memory-summary">—</span>
+                            </div>
+                        </div>
+                        <div class="resource-stat resource-device">
+                            <span class="resource-icon symbol" aria-hidden="true">videogame_asset</span>
+                            <div class="resource-stat-content">
+                                <div class="resource-stat-heading"><span>GPU</span><strong id="gpu-status">—</strong></div>
+                                <div class="progress-bar" id="gpu-track" role="progressbar" aria-label="GPU memory usage" aria-valuemin="0" aria-valuemax="100" hidden>
+                                    <div class="progress" id="gpu-progress"></div>
+                                </div>
+                                <span class="resource-meta" id="gpu-summary">Checking acceleration</span>
                             </div>
                         </div>
                     </div>
-                    <div class="stat-card">
-                        <div class="stat-icon memory"><i class="fas fa-memory"></i></div>
-                        <div class="stat-info">
-                            <span class="stat-label">Memory</span>
-                            <span class="stat-value" id="memory-usage">0%</span>
-                            <div class="progress-bar">
-                                <div class="progress" id="memory-progress"></div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-icon gpu"><i class="fas fa-gamepad"></i></div>
-                        <div class="stat-info">
-                            <span class="stat-label">GPU</span>
-                            <span class="stat-value" id="gpu-status">N/A</span>
-                            <div class="progress-bar">
-                                <div class="progress" id="gpu-progress"></div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-icon training"><i class="fas fa-running"></i></div>
-                        <div class="stat-info">
-                            <span class="stat-label">Training Status</span>
-                            <span class="stat-value" id="training-status">Idle</span>
-                        </div>
-                    </div>
-                </div>
+                </section>
 
                 <div class="dashboard-row">
-                    <div class="card training-progress-card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-chart-area"></i> Training Progress</h3>
-                        </div>
+                    <section class="card training-progress-card" aria-labelledby="progress-title">
+                        <header class="card-header">
+                            <h3 id="progress-title"><span class="symbol" aria-hidden="true">monitoring</span> Run progress</h3>
+                            <span class="job-status" id="training-status" role="status">Idle</span>
+                        </header>
                         <div class="card-body">
                             <div class="progress-info">
                                 <div class="progress-item">
-                                    <span>Epoch</span>
-                                    <strong id="current-epoch">0 / 0</strong>
+                                    <span>Epoch</span><strong id="current-epoch">—</strong>
                                 </div>
                                 <div class="progress-item">
-                                    <span>Validation PSNR</span>
-                                    <strong id="current-psnr">0.00 dB</strong>
+                                    <span>Validation PSNR</span><strong id="current-psnr">—</strong>
                                 </div>
                                 <div class="progress-item">
-                                    <span>Best validation PSNR</span>
-                                    <strong id="best-psnr">0.00 dB</strong>
+                                    <span>Best PSNR</span><strong id="best-psnr">—</strong>
                                 </div>
                                 <div class="progress-item">
-                                    <span>Elapsed Time</span>
-                                    <strong id="elapsed-time">00:00:00</strong>
+                                    <span>Elapsed</span><strong id="elapsed-time">00:00:00</strong>
                                 </div>
                             </div>
                             <div class="epoch-progress">
-                                <div class="progress-bar large">
+                                <div class="progress-bar large" id="epoch-track" role="progressbar" aria-label="Epoch progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                                     <div class="progress" id="epoch-progress-bar"></div>
                                 </div>
                                 <span class="progress-text" id="epoch-progress-text">0%</span>
                             </div>
                         </div>
-                    </div>
+                    </section>
 
-                    <div class="card quick-actions-card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-bolt"></i> Quick Actions</h3>
-                        </div>
+                    <section class="card logs-card" aria-labelledby="logs-title">
+                        <header class="card-header">
+                            <h3 id="logs-title"><span class="symbol" aria-hidden="true">terminal</span> Live logs</h3>
+                            <button class="btn btn-icon" id="btn-clear-logs" type="button" title="Clear displayed logs" aria-label="Clear displayed logs">
+                                <span class="symbol" aria-hidden="true">delete</span>
+                            </button>
+                        </header>
                         <div class="card-body">
-                            <div class="action-buttons">
-                                <button class="btn btn-primary btn-large" id="btn-start-training">
-                                    <i class="fas fa-play"></i> Start Training
-                                </button>
-                                <button class="btn btn-danger btn-large" id="btn-stop-training" disabled>
-                                    <i class="fas fa-stop"></i> Stop Training
-                                </button>
-                                <button class="btn btn-secondary" id="btn-run-demo">
-                                    <i class="fas fa-image"></i> Run Demo
-                                </button>
-                                <button class="btn btn-secondary" id="btn-tune">
-                                    <i class="fas fa-sliders-h"></i> Tune Hyperparameters
-                                </button>
+                            <div class="logs-container" id="logs-container" role="log" aria-label="Job output" tabindex="0">
+                                <div class="log-placeholder">Start a run to see output.</div>
                             </div>
                         </div>
-                    </div>
-                </div>
-
-                <div class="card logs-card">
-                    <div class="card-header">
-                        <h3><i class="fas fa-terminal"></i> Live Logs</h3>
-                        <button class="btn btn-icon" id="btn-clear-logs"><i class="fas fa-trash"></i></button>
-                    </div>
-                    <div class="card-body">
-                        <div class="logs-container" id="logs-container">
-                            <div class="log-placeholder">No logs yet. Start training to see output.</div>
-                        </div>
-                    </div>
+                    </section>
                 </div>
             </section>
 
             <!-- Auto-Config Tab -->
             <section class="tab-content" id="autoconfig-tab">
                 <div class="page-header">
-                    <h2>Auto-Configuration</h2>
-                    <p>Detect hardware and automatically optimize settings</p>
+                    <h2>Auto-config</h2>
+                    <p>Get recommendations for the hardware running ESPCN.</p>
                 </div>
 
                 <div class="autoconfig-grid">
-                    <!-- Hardware Detection Card -->
+                    <!-- Hardware detection Card -->
                     <div class="card">
                         <div class="card-header">
-                            <h3><i class="fas fa-microchip"></i> Hardware Detection</h3>
+                            <h3><span class="symbol" aria-hidden="true">memory</span> Hardware detection</h3>
                             <button class="btn btn-primary" id="btn-detect-hardware">
-                                <i class="fas fa-sync"></i> Detect Hardware
+                                <span class="symbol" aria-hidden="true">refresh</span> Detect hardware
                             </button>
                         </div>
                         <div class="card-body">
                             <div class="loading-state" id="hardware-loading" style="display: none;">
-                                <i class="fas fa-spinner fa-spin"></i> Detecting hardware...
+                                <span class="symbol symbol-spin" aria-hidden="true">progress_activity</span> Detecting hardware…
                             </div>
                             <div class="hardware-specs" id="hardware-specs" style="display: none;">
                                 <div class="specs-section">
-                                    <h4><i class="fas fa-server"></i> Platform</h4>
+                                    <h4><span class="symbol" aria-hidden="true">dns</span> Platform</h4>
                                     <p><strong>OS:</strong> <span id="spec-platform">-</span></p>
                                     <p><strong>Release:</strong> <span id="spec-platform-release">-</span></p>
                                 </div>
                                 <div class="specs-section">
-                                    <h4><i class="fas fa-microchip"></i> CPU</h4>
-                                    <p><strong>Physical Cores:</strong> <span id="spec-cpu-physical">-</span></p>
-                                    <p><strong>Logical Cores:</strong> <span id="spec-cpu-logical">-</span></p>
+                                    <h4><span class="symbol" aria-hidden="true">memory</span> CPU</h4>
+                                    <p><strong>Physical cores:</strong> <span id="spec-cpu-physical">-</span></p>
+                                    <p><strong>Logical cores:</strong> <span id="spec-cpu-logical">-</span></p>
                                 </div>
                                 <div class="specs-section">
-                                    <h4><i class="fas fa-memory"></i> Memory</h4>
+                                    <h4><span class="symbol" aria-hidden="true">developer_board</span> Memory</h4>
                                     <p><strong>Total RAM:</strong> <span id="spec-ram-total">-</span> GB</p>
                                     <p><strong>Available:</strong> <span id="spec-ram-available">-</span> GB</p>
                                 </div>
                                 <div class="specs-section">
-                                    <h4><i class="fas fa-video"></i> GPU</h4>
+                                    <h4><span class="symbol" aria-hidden="true">videogame_asset</span> GPU</h4>
                                     <p><strong>Recommended Device:</strong> <span class="badge"
                                             id="spec-device">-</span></p>
                                     <p id="gpu-details"></p>
                                 </div>
                             </div>
                             <div class="hardware-error" id="hardware-error" style="display: none;">
-                                <i class="fas fa-exclamation-circle"></i>
+                                <span class="symbol" aria-hidden="true">error</span>
                                 <p id="hardware-error-message"></p>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Performance Tier Card -->
+                    <!-- Performance tier Card -->
                     <div class="card">
                         <div class="card-header">
-                            <h3><i class="fas fa-chart-bar"></i> Performance Tier</h3>
+                            <h3><span class="symbol" aria-hidden="true">bar_chart</span> Performance tier</h3>
                         </div>
                         <div class="card-body">
                             <div class="tier-display" id="tier-display" style="display: none;">
@@ -242,7 +277,7 @@
                                 </div>
                             </div>
                             <div class="tier-placeholder">
-                                <p><i class="fas fa-info-circle"></i> Run hardware detection to see your performance
+                                <p><span class="symbol" aria-hidden="true">info</span> Run hardware detection to see your performance
                                     tier</p>
                             </div>
                         </div>
@@ -251,12 +286,12 @@
                     <!-- Recommendations Card -->
                     <div class="card wide-card">
                         <div class="card-header">
-                            <h3><i class="fas fa-lightbulb"></i> Recommended Settings</h3>
+                            <h3><span class="symbol" aria-hidden="true">lightbulb</span> Recommendations</h3>
                         </div>
                         <div class="card-body">
                             <div class="recommendations-grid" id="recommendations-grid" style="display: none;">
                                 <div class="rec-section">
-                                    <h4>Device Settings</h4>
+                                    <h4>Compute device</h4>
                                     <div class="rec-item">
                                         <span>Compute Device:</span>
                                         <strong id="rec-device">-</strong>
@@ -273,11 +308,11 @@
                                 <div class="rec-section">
                                     <h4>Performance Tuning</h4>
                                     <div class="rec-item">
-                                        <span>Batch Size (Train):</span>
+                                        <span>Batch size (Train):</span>
                                         <strong id="rec-batch-size">-</strong>
                                     </div>
                                     <div class="rec-item">
-                                        <span>Batch Size (Test):</span>
+                                        <span>Batch size (Test):</span>
                                         <strong id="rec-test-batch-size">-</strong>
                                     </div>
                                     <div class="rec-item">
@@ -290,7 +325,7 @@
                                     </div>
                                 </div>
                                 <div class="rec-section">
-                                    <h4>Advanced Optimizations</h4>
+                                    <h4>Optimizations</h4>
                                     <div class="rec-item">
                                         <span>Compile Model:</span>
                                         <strong id="rec-compile">-</strong>
@@ -306,7 +341,7 @@
                                 </div>
                             </div>
                             <div class="recommendations-placeholder">
-                                <p><i class="fas fa-info-circle"></i> Run hardware detection to see recommendations</p>
+                                <p><span class="symbol" aria-hidden="true">info</span> Run hardware detection to see recommendations</p>
                             </div>
                         </div>
                     </div>
@@ -314,9 +349,9 @@
                     <!-- Settings Comparison Card -->
                     <div class="card wide-card">
                         <div class="card-header">
-                            <h3><i class="fas fa-balance-scale"></i> Settings Comparison</h3>
+                            <h3><span class="symbol" aria-hidden="true">balance</span> Settings Comparison</h3>
                             <button class="btn btn-secondary" id="btn-compare-settings">
-                                <i class="fas fa-sync"></i> Compare
+                                <span class="symbol" aria-hidden="true">refresh</span> Compare
                             </button>
                         </div>
                         <div class="card-body">
@@ -336,7 +371,7 @@
                                 </table>
                             </div>
                             <div class="comparison-placeholder">
-                                <p><i class="fas fa-info-circle"></i> Click Compare to see differences</p>
+                                <p><span class="symbol" aria-hidden="true">info</span> Click Compare to see differences</p>
                             </div>
                         </div>
                     </div>
@@ -344,11 +379,11 @@
                     <!-- Action Buttons -->
                     <div class="card wide-card">
                         <div class="card-header">
-                            <h3><i class="fas fa-cogs"></i> Apply Configuration</h3>
+                            <h3><span class="symbol" aria-hidden="true">tune</span> Apply Configuration</h3>
                         </div>
                         <div class="card-body action-section">
                             <div class="form-group">
-                                <label>Upscale Factor</label>
+                                <label for="autoconfig-upscale-factor">Scale factor</label>
                                 <select id="autoconfig-upscale-factor">
                                     <option value="2">2x (fastest, least memory)</option>
                                     <option value="3">3x (balanced)</option>
@@ -363,16 +398,16 @@
                                 </label>
                             </div>
                             <p style="font-size: 0.9em; color: #666; margin: 10px 0;">
-                                <i class="fas fa-shield-alt"></i>
+                                <span class="symbol" aria-hidden="true">verified_user</span>
                                 Auto-configuration preserves your custom settings (paths, epochs, seeds) and only
                                 optimizes hardware-specific parameters.
                             </p>
                             <div class="action-buttons">
                                 <button class="btn btn-primary btn-large" id="btn-apply-autoconfig">
-                                    <i class="fas fa-magic"></i> Apply Auto-Configuration
+                                    <span class="symbol" aria-hidden="true">auto_fix_high</span> Apply Auto-config
                                 </button>
                                 <button class="btn btn-secondary" id="btn-download-autoconfig">
-                                    <i class="fas fa-download"></i> Download Config (Don't Apply)
+                                    <span class="symbol" aria-hidden="true">download</span> Download Config (Don't Apply)
                                 </button>
                             </div>
                         </div>
@@ -380,252 +415,256 @@
                 </div>
             </section>
             <section class="tab-content" id="training-tab">
-                <div class="page-header">
-                    <h2>Training Control</h2>
-                    <p>Configure and manage model training</p>
+                <div class="page-header training-header">
+                    <div>
+                        <h2>Training</h2>
+                        <p>Set the model, optimizer, and checkpoints for the next run.</p>
+                    </div>
+                    <div class="page-actions">
+                        <button class="btn btn-secondary" id="btn-save-config">
+                            <span class="symbol" aria-hidden="true">save</span> Save settings
+                        </button>
+                        <button class="btn btn-primary btn-large" id="btn-start-training-2">
+                            <span class="symbol" aria-hidden="true">play_arrow</span> Start training
+                        </button>
+                    </div>
                 </div>
 
                 <div class="training-grid">
-                    <div class="card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-cogs"></i> Training Configuration</h3>
+                    <div class="training-column">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3><span class="symbol" aria-hidden="true">tune</span> Training parameters</h3>
+                            </div>
+                            <div class="card-body">
+                                <form id="training-config-form">
+                                    <div class="form-group">
+                                        <label for="train-upscale">Scale factor</label>
+                                        <select id="train-upscale" data-setting="upscale_factor" data-value-type="int">
+                                            <option value="2">2x</option>
+                                            <option value="3">3x</option>
+                                            <option value="4">4x</option>
+                                            <option value="8">8x</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-epochs">Epochs</label>
+                                        <input type="number" id="train-epochs" data-setting="epochs_number" data-value-type="int" value="2000" min="1">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-batch-size">Batch size</label>
+                                        <select id="train-batch-size" data-setting="batch_size" data-value-type="int">
+                                            <option value="8">8</option>
+                                            <option value="16" selected>16</option>
+                                            <option value="32">32</option>
+                                            <option value="64">64</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-lr">Learning rate</label>
+                                        <input type="number" id="train-lr" data-setting="learning_rate" data-value-type="float" value="0.001" step="0.0001" min="0">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-optimizer">Optimizer</label>
+                                        <select id="train-optimizer" data-setting="optimizer">
+                                            <option value="adam">Adam</option>
+                                            <option value="adamw">AdamW</option>
+                                            <option value="sgd">SGD</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-momentum">Momentum (for SGD)</label>
+                                        <input type="number" id="train-momentum" data-setting="momentum" data-value-type="float" data-use-default value="0.9" step="0.01" min="0" max="1">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-weight-decay">Weight decay</label>
+                                        <input type="number" id="train-weight-decay" data-setting="weight_decay" data-value-type="float" data-use-default value="0.0" step="0.0001" min="0">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-checkpoint-freq">Checkpoint interval (epochs)</label>
+                                        <input type="number" id="train-checkpoint-freq" data-setting="checkpoint_frequency" data-value-type="int" data-use-default value="100" min="1">
+                                    </div>
+                                    <div class="form-group checkbox-group">
+                                        <label>
+                                            <input type="checkbox" id="train-mixed-precision" data-setting="mixed_precision">
+                                            <span>Mixed Precision Training (CUDA only)</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group checkbox-group">
+                                        <label>
+                                            <input type="checkbox" id="train-scheduler" data-setting="scheduler" checked>
+                                            <span>Use Learning rate Scheduler</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group checkbox-group">
+                                        <label>
+                                            <input type="checkbox" id="train-channels-last" data-setting="channels_last">
+                                            <span>Channels Last Format</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group checkbox-group">
+                                        <label>
+                                            <input type="checkbox" id="train-compile-model" data-setting="compile_model">
+                                            <span>Compile Model (PyTorch 2.0+)</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-gradient-accum">Gradient Accumulation Steps</label>
+                                        <input type="number" id="train-gradient-accum" data-setting="gradient_accumulation_steps" data-value-type="int" data-use-default value="1" min="1" max="10">
+                                    </div>
+                                    <div class="form-group checkbox-group">
+                                        <label>
+                                            <input type="checkbox" id="train-enable-tuning" data-setting="tuning">
+                                            <span>Run hyperparameter tuning before training</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="train-trials">Tuning Trials</label>
+                                        <input type="number" id="train-trials" data-setting="trials" data-value-type="int" data-use-default value="50" min="1">
+                                    </div>
+                                </form>
+                            </div>
                         </div>
-                        <div class="card-body">
-                            <form id="training-config-form">
-                                <div class="form-group">
-                                    <label>Upscale Factor</label>
-                                    <select id="train-upscale" data-setting="upscale_factor" data-value-type="int">
-                                        <option value="2">2x</option>
-                                        <option value="3">3x</option>
-                                        <option value="4">4x</option>
-                                        <option value="8">8x</option>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3><span class="symbol" aria-hidden="true">folder_open</span> Checkpoint</h3>
+                            </div>
+                            <div class="card-body">
+                                <div class="form-group checkbox-group">
+                                    <label>
+                                        <input type="checkbox" id="train-preload">
+                                        <span>Load existing weights</span>
+                                    </label>
+                                </div>
+                                <div class="form-group" id="preload-path-group" style="display:none;">
+                                    <label for="train-preload-path">Checkpoint file</label>
+                                    <select id="train-preload-path">
+                                        <option value="">Select a model...</option>
                                     </select>
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="training-column">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 id="device-heading"><span class="symbol" aria-hidden="true">memory</span> Compute device</h3>
+                            </div>
+                            <div class="card-body">
                                 <div class="form-group">
-                                    <label>Number of Epochs</label>
-                                    <input type="number" id="train-epochs" data-setting="epochs_number" data-value-type="int" value="2000" min="1">
+                                    <div class="radio-group" role="radiogroup" aria-labelledby="device-heading">
+                                        <label class="radio-label">
+                                            <input type="radio" name="device" value="cpu">
+                                            <span>CPU</span>
+                                        </label>
+                                        <label class="radio-label">
+                                            <input type="radio" name="device" value="cuda">
+                                            <span>CUDA (NVIDIA)</span>
+                                        </label>
+                                        <label class="radio-label">
+                                            <input type="radio" name="device" value="mps">
+                                            <span>MPS (Apple Silicon)</span>
+                                        </label>
+                                    </div>
                                 </div>
-                                <div class="form-group">
-                                    <label>Batch Size</label>
-                                    <select id="train-batch-size" data-setting="batch_size" data-value-type="int">
-                                        <option value="8">8</option>
-                                        <option value="16" selected>16</option>
-                                        <option value="32">32</option>
-                                        <option value="64">64</option>
-                                    </select>
+                                <div class="device-info" id="device-info" role="status">
+                                    <span class="symbol" aria-hidden="true">info</span>
+                                    <p id="device-summary">Checking available hardware…</p>
                                 </div>
-                                <div class="form-group">
-                                    <label>Learning Rate</label>
-                                    <input type="number" id="train-lr" data-setting="learning_rate" data-value-type="float" value="0.001" step="0.0001" min="0">
-                                </div>
-                                <div class="form-group">
-                                    <label>Optimizer</label>
-                                    <select id="train-optimizer" data-setting="optimizer">
-                                        <option value="adam">Adam</option>
-                                        <option value="adamw">AdamW</option>
-                                        <option value="sgd">SGD</option>
-                                    </select>
-                                </div>
-                                <div class="form-group">
-                                    <label>Momentum (for SGD)</label>
-                                    <input type="number" id="train-momentum" data-setting="momentum" data-value-type="float" data-use-default value="0.9" step="0.01" min="0" max="1">
-                                </div>
-                                <div class="form-group">
-                                    <label>Weight Decay</label>
-                                    <input type="number" id="train-weight-decay" data-setting="weight_decay" data-value-type="float" data-use-default value="0.0" step="0.0001" min="0">
-                                </div>
-                                <div class="form-group">
-                                    <label>Checkpoint Frequency (every N epochs)</label>
-                                    <input type="number" id="train-checkpoint-freq" data-setting="checkpoint_frequency" data-value-type="int" data-use-default value="100" min="1">
-                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3><span class="symbol" aria-hidden="true">lan</span> Model architecture</h3>
+                            </div>
+                            <div class="card-body">
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-mixed-precision" data-setting="mixed_precision">
-                                        <span>Mixed Precision Training (CUDA only)</span>
-                                    </label>
-                                </div>
-                                <div class="form-group checkbox-group">
-                                    <label>
-                                        <input type="checkbox" id="train-scheduler" data-setting="scheduler" checked>
-                                        <span>Use Learning Rate Scheduler</span>
+                                        <input type="checkbox" id="train-separable" data-setting="separable" checked>
+                                        <span>Separable Convolutions</span>
                                     </label>
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-channels-last" data-setting="channels_last">
-                                        <span>Channels Last Format</span>
+                                        <input type="checkbox" id="train-use-bn" data-setting="use_bn">
+                                        <span>Batch Normalization</span>
                                     </label>
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-compile-model" data-setting="compile_model">
-                                        <span>Compile Model (PyTorch 2.0+)</span>
+                                        <input type="checkbox" id="train-optimized" data-setting="optimized">
+                                        <span>Object-Aware ESPCN (Class-specific SR)</span>
                                     </label>
                                 </div>
+                                <div class="form-group" id="num-classes-group" style="display:none;">
+                                    <label for="train-num-classes">Number of Classes</label>
+                                    <input type="number" id="train-num-classes" data-setting="num_classes" data-value-type="int" data-use-default value="5" min="1" max="20">
+                                </div>
                                 <div class="form-group">
-                                    <label>Gradient Accumulation Steps</label>
-                                    <input type="number" id="train-gradient-accum" data-setting="gradient_accumulation_steps" data-value-type="int" data-use-default value="1" min="1" max="10">
+                                    <label for="train-dropout-rate">Dropout Rate</label>
+                                    <input type="range" id="train-dropout-rate" data-setting="dropout_rate" data-value-type="float" data-use-default min="0" max="0.5" step="0.05" value="0">
+                                    <span id="dropout-rate-value">0.0</span>
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-enable-tuning" data-setting="tuning">
-                                        <span>Run hyperparameter tuning before training</span>
+                                        <input type="checkbox" id="train-pruning" data-setting="pruning">
+                                        <span>Enable Pruning</span>
                                     </label>
                                 </div>
-                                <div class="form-group">
-                                    <label>Tuning Trials</label>
-                                    <input type="number" id="train-trials" data-setting="trials" data-value-type="int" data-use-default value="50" min="1">
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-microchip"></i> Device Settings</h3>
-                        </div>
-                        <div class="card-body">
-                            <div class="form-group">
-                                <label>Compute Device</label>
-                                <div class="radio-group">
-                                    <label class="radio-label">
-                                        <input type="radio" name="device" value="cpu">
-                                        <span>CPU</span>
-                                    </label>
-                                    <label class="radio-label">
-                                        <input type="radio" name="device" value="cuda">
-                                        <span>CUDA (NVIDIA)</span>
-                                    </label>
-                                    <label class="radio-label">
-                                        <input type="radio" name="device" value="mps">
-                                        <span>MPS (Apple Silicon)</span>
-                                    </label>
+                                <div class="form-group" id="prune-amount-group" style="display:none;">
+                                    <label for="train-prune-amount">Prune Amount</label>
+                                    <input type="range" id="train-prune-amount" data-setting="prune_amount" data-value-type="float" data-use-default min="0" max="0.5" step="0.05" value="0.1">
+                                    <span id="prune-amount-value">0.1</span>
                                 </div>
                             </div>
-                            <div class="device-info" id="device-info">
-                                <p><i class="fas fa-info-circle"></i> Device info loading...</p>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3><span class="symbol" aria-hidden="true">science</span> Optimization</h3>
+                            </div>
+                            <div class="card-body">
+                                <div class="form-group checkbox-group">
+                                    <label>
+                                        <input type="checkbox" id="train-cache-dataset" data-setting="cache_dataset">
+                                        <span>Cache Dataset in RAM</span>
+                                    </label>
+                                </div>
+                                <div class="form-group checkbox-group">
+                                    <label>
+                                        <input type="checkbox" id="train-fused-optimizer" data-setting="use_fused_optimizer">
+                                        <span>Use Fused Optimizer (CUDA only)</span>
+                                    </label>
+                                </div>
+                                <div class="form-group checkbox-group">
+                                    <label>
+                                        <input type="checkbox" id="train-persistent-workers" data-setting="persistent_workers">
+                                        <span>Persistent Workers</span>
+                                    </label>
+                                </div>
+                                <div class="form-group checkbox-group">
+                                    <label>
+                                        <input type="checkbox" id="train-early-stopping" data-setting="early_stopping" checked>
+                                        <span>Early Stopping</span>
+                                    </label>
+                                </div>
+                                <div class="form-group" id="early-stopping-group">
+                                    <label for="train-es-patience">Early Stopping Patience (epochs)</label>
+                                    <input type="number" id="train-es-patience" data-setting="early_stopping_patience" data-value-type="int" data-use-default value="50" min="1">
+                                </div>
+                                <div class="form-group" id="target-psnr-group">
+                                    <label for="train-target-psnr">Target Minimum PSNR (dB)</label>
+                                    <input type="number" id="train-target-psnr" data-setting="target_min_psnr" data-value-type="float" data-use-default value="26" min="0" step="0.5">
+                                </div>
+                                <div class="form-group" id="stuck-level-group">
+                                    <label for="train-stuck-level">Stuck Level (restart if stuck below target)</label>
+                                    <input type="number" id="train-stuck-level" data-setting="stuck_level" data-value-type="int" data-use-default value="30" min="1">
+                                </div>
                             </div>
                         </div>
                     </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-network-wired"></i> Model Architecture</h3>
-                        </div>
-                        <div class="card-body">
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-separable" data-setting="separable" checked>
-                                    <span>Separable Convolutions</span>
-                                </label>
-                            </div>
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-use-bn" data-setting="use_bn">
-                                    <span>Batch Normalization</span>
-                                </label>
-                            </div>
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-optimized" data-setting="optimized">
-                                    <span>Object-Aware ESPCN (Class-specific SR)</span>
-                                </label>
-                            </div>
-                            <div class="form-group" id="num-classes-group" style="display:none;">
-                                <label>Number of Classes</label>
-                                <input type="number" id="train-num-classes" data-setting="num_classes" data-value-type="int" data-use-default value="5" min="1" max="20">
-                            </div>
-                            <div class="form-group">
-                                <label>Dropout Rate</label>
-                                <input type="range" id="train-dropout-rate" data-setting="dropout_rate" data-value-type="float" data-use-default min="0" max="0.5" step="0.05" value="0">
-                                <span id="dropout-rate-value">0.0</span>
-                            </div>
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-pruning" data-setting="pruning">
-                                    <span>Enable Pruning</span>
-                                </label>
-                            </div>
-                            <div class="form-group" id="prune-amount-group" style="display:none;">
-                                <label>Prune Amount</label>
-                                <input type="range" id="train-prune-amount" data-setting="prune_amount" data-value-type="float" data-use-default min="0" max="0.5" step="0.05" value="0.1">
-                                <span id="prune-amount-value">0.1</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-flask"></i> Advanced Optimization</h3>
-                        </div>
-                        <div class="card-body">
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-cache-dataset" data-setting="cache_dataset">
-                                    <span>Cache Dataset in RAM</span>
-                                </label>
-                            </div>
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-fused-optimizer" data-setting="use_fused_optimizer">
-                                    <span>Use Fused Optimizer (CUDA only)</span>
-                                </label>
-                            </div>
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-persistent-workers" data-setting="persistent_workers">
-                                    <span>Persistent Workers</span>
-                                </label>
-                            </div>
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-early-stopping" data-setting="early_stopping" checked>
-                                    <span>Early Stopping</span>
-                                </label>
-                            </div>
-                            <div class="form-group" id="early-stopping-group">
-                                <label>Early Stopping Patience (epochs)</label>
-                                <input type="number" id="train-es-patience" data-setting="early_stopping_patience" data-value-type="int" data-use-default value="50" min="1">
-                            </div>
-                            <div class="form-group" id="target-psnr-group">
-                                <label>Target Minimum PSNR (dB)</label>
-                                <input type="number" id="train-target-psnr" data-setting="target_min_psnr" data-value-type="float" data-use-default value="26" min="0" step="0.5">
-                            </div>
-                            <div class="form-group" id="stuck-level-group">
-                                <label>Stuck Level (restart if stuck below target)</label>
-                                <input type="number" id="train-stuck-level" data-setting="stuck_level" data-value-type="int" data-use-default value="30" min="1">
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-folder-open"></i> Preload Model</h3>
-                        </div>
-                        <div class="card-body">
-                            <div class="form-group checkbox-group">
-                                <label>
-                                    <input type="checkbox" id="train-preload">
-                                    <span>Preload Existing Model</span>
-                                </label>
-                            </div>
-                            <div class="form-group" id="preload-path-group" style="display:none;">
-                                <label>Model Path</label>
-                                <select id="train-preload-path">
-                                    <option value="">Select a model...</option>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="action-bar">
-                    <button class="btn btn-secondary" id="btn-save-config">
-                        <i class="fas fa-save"></i> Save Configuration
-                    </button>
-                    <button class="btn btn-primary btn-large" id="btn-start-training-2">
-                        <i class="fas fa-rocket"></i> Start Training
-                    </button>
                 </div>
             </section>
 
@@ -633,23 +672,23 @@
             <section class="tab-content" id="settings-tab">
                 <div class="page-header">
                     <h2>Settings</h2>
-                    <p>Configure all ESPCN parameters</p>
+                    <p>Edit the settings file used by training and inference.</p>
                 </div>
 
                 <div class="card">
                     <div class="card-header">
-                        <h3><i class="fas fa-code"></i> YAML Configuration</h3>
+                        <h3><span class="symbol" aria-hidden="true">code</span> Configuration file</h3>
                         <div class="card-actions">
                             <button class="btn btn-secondary" id="btn-reload-settings">
-                                <i class="fas fa-sync"></i> Reload
+                                <span class="symbol" aria-hidden="true">refresh</span> Reload
                             </button>
                             <button class="btn btn-primary" id="btn-save-yaml">
-                                <i class="fas fa-save"></i> Save
+                                <span class="symbol" aria-hidden="true">save</span> Save
                             </button>
                         </div>
                     </div>
                     <div class="card-body">
-                        <textarea id="yaml-editor" spellcheck="false"></textarea>
+                        <textarea id="yaml-editor" aria-label="Settings YAML" spellcheck="false"></textarea>
                     </div>
                 </div>
             </section>
@@ -658,7 +697,7 @@
             <section class="tab-content" id="models-tab">
                 <div class="page-header">
                     <h2>Models</h2>
-                    <p>Browse and manage trained models</p>
+                    <p>Select checkpoint weights for demo or continued training.</p>
                 </div>
 
                 <div class="models-grid" id="models-grid">
@@ -670,12 +709,12 @@
             <section class="tab-content" id="results-tab">
                 <div class="page-header">
                     <h2>Results</h2>
-                    <p>View super-resolution results</p>
+                    <p>Browse images generated by the demo.</p>
                 </div>
 
                 <div class="results-browser">
                     <div class="results-sidebar">
-                        <h4>Result Sets</h4>
+                        <h4>Result sets</h4>
                         <ul class="result-sets" id="result-sets">
                             <!-- Result set list -->
                         </ul>
@@ -683,7 +722,7 @@
                     <div class="results-viewer">
                         <div class="image-gallery" id="image-gallery">
                             <div class="gallery-placeholder">
-                                <i class="fas fa-images"></i>
+                                <span class="symbol" aria-hidden="true">photo_library</span>
                                 <p>Select a result set to view images</p>
                             </div>
                         </div>
@@ -691,26 +730,26 @@
                 </div>
 
                 <!-- Image Lightbox -->
-                <div class="lightbox" id="lightbox">
-                    <button class="lightbox-close"><i class="fas fa-times"></i></button>
-                    <button class="lightbox-prev"><i class="fas fa-chevron-left"></i></button>
-                    <button class="lightbox-next"><i class="fas fa-chevron-right"></i></button>
-                    <img class="lightbox-image" id="lightbox-image" src="" alt="">
+                <dialog class="lightbox" id="lightbox" aria-label="Result image">
+                    <button class="lightbox-close" type="button" aria-label="Close image"><span class="symbol" aria-hidden="true">close</span></button>
+                    <button class="lightbox-prev" type="button" aria-label="Previous image"><span class="symbol" aria-hidden="true">chevron_left</span></button>
+                    <button class="lightbox-next" type="button" aria-label="Next image"><span class="symbol" aria-hidden="true">chevron_right</span></button>
+                    <img class="lightbox-image" id="lightbox-image" alt="">
                     <div class="lightbox-info" id="lightbox-info"></div>
-                </div>
+                </dialog>
             </section>
 
             <!-- System Tab -->
             <section class="tab-content" id="system-tab">
                 <div class="page-header">
-                    <h2>System Monitor</h2>
-                    <p>Real-time system resource monitoring</p>
+                    <h2>System</h2>
+                    <p>Monitor CPU, memory, storage, and acceleration.</p>
                 </div>
 
                 <div class="system-grid">
                     <div class="card system-card">
                         <div class="card-header">
-                            <h3><i class="fas fa-microchip"></i> CPU</h3>
+                            <h3><span class="symbol" aria-hidden="true">memory</span> CPU</h3>
                         </div>
                         <div class="card-body">
                             <div class="gauge-container">
@@ -733,7 +772,7 @@
 
                     <div class="card system-card">
                         <div class="card-header">
-                            <h3><i class="fas fa-memory"></i> Memory</h3>
+                            <h3><span class="symbol" aria-hidden="true">developer_board</span> Memory</h3>
                         </div>
                         <div class="card-body">
                             <div class="gauge-container">
@@ -754,7 +793,7 @@
 
                     <div class="card system-card">
                         <div class="card-header">
-                            <h3><i class="fas fa-hdd"></i> Disk</h3>
+                            <h3><span class="symbol" aria-hidden="true">hard_drive</span> Disk</h3>
                         </div>
                         <div class="card-body">
                             <div class="gauge-container">
@@ -775,11 +814,11 @@
 
                     <div class="card system-card">
                         <div class="card-header">
-                            <h3><i class="fas fa-video"></i> GPU</h3>
+                            <h3><span class="symbol" aria-hidden="true">videogame_asset</span> GPU</h3>
                         </div>
                         <div class="card-body">
                             <div class="gpu-info" id="gpu-info">
-                                <p><i class="fas fa-spinner fa-spin"></i> Detecting GPU...</p>
+                                <p><span class="symbol symbol-spin" aria-hidden="true">progress_activity</span> Detecting GPU...</p>
                             </div>
                         </div>
                     </div>
@@ -787,7 +826,7 @@
 
                 <div class="card">
                     <div class="card-header">
-                        <h3><i class="fas fa-info-circle"></i> System Information</h3>
+                        <h3><span class="symbol" aria-hidden="true">info</span> System information</h3>
                     </div>
                     <div class="card-body">
                         <div class="system-info-grid" id="system-info-grid">
@@ -800,7 +839,7 @@
     </div>
 
     <!-- Toast Notifications -->
-    <div class="toast-container" id="toast-container"></div>
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
     <script src="/static/js/app.js"></script>
 </body>
