@@ -63,7 +63,7 @@ def objective(trial, settings, train_loaders):
         train_loaders[batch_size] = settings.create_data_loader(
             settings.training_data_loader.dataset, batch_size, shuffle=True
         )
-    model = settings.create_model(dropout_rate=dropout_rate)
+    model = settings.create_training_model(dropout_rate=dropout_rate, allow_compile=False)
     optimizer = settings.create_optimizer(model, name=optimizer_name, lr=lr, weight_decay=weight_decay)
     return train_model_with_pruning(
         settings, train_loaders[batch_size], settings.validation_data_loader, model, optimizer, trial

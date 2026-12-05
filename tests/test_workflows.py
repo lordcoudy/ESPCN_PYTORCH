@@ -126,9 +126,11 @@ class TrainingWorkflowTests(unittest.TestCase):
             torch.save(template.state_dict(), path)
             preload = dict(architecture, preload=True, preload_path=str(path))
             demo_model = demo.load_model(self.settings(mode="demo", **preload))
-            training_model = self.settings(mode="train", **preload).model
+            resumed = self.settings(mode="train", tuning=True, **preload)
+            torch.testing.assert_close(template.state_dict(), resumed.model.state_dict())
+            tune(resumed)
         torch.testing.assert_close(template.state_dict(), demo_model.state_dict())
-        torch.testing.assert_close(template.state_dict(), training_model.state_dict())
+        torch.testing.assert_close(template.state_dict(), resumed.model.state_dict())
 
     def test_uneven_accumulation_matches_a_single_batch(self):
         settings = SimpleNamespace(

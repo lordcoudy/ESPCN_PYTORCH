@@ -140,14 +140,14 @@ class Settings:
             dataset = CachedDataset(dataset)
         return dataset
 
-    def create_training_model(self):
+    def create_training_model(self, *, dropout_rate=None, allow_compile=True):
         preload = self.mode == 'train' and self.preload
-        model = self.create_model(pretrained_classifier=not preload)
+        model = self.create_model(dropout_rate=dropout_rate, pretrained_classifier=not preload)
         if preload:
             from utils import load_checkpoint_weights
             load_checkpoint_weights(model, self.preload_path)
 
-        if self.compile_model and self.device.type != 'mps':
+        if allow_compile and self.compile_model and self.device.type != 'mps':
             try:
                 model = torch.compile(model, backend='inductor', mode=self.compile_mode)
             except Exception as e:
