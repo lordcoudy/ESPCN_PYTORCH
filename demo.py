@@ -12,7 +12,7 @@ from torchvision.transforms import ToTensor
 from torchvision.transforms.v2 import ToPILImage
 
 from custom_logger import get_logger
-from utils import measure_time
+from utils import load_checkpoint_weights, measure_time
 
 logger = get_logger('demo')
 
@@ -70,7 +70,7 @@ def process_image(
 
 
 def load_model(settings) -> Optional[torch.nn.Module]:
-    """Load model from checkpoint with support for both old and new formats.
+    """Load an ESPCN model from a checkpoint containing its weights.
     
     Args:
         settings: Settings object with model paths
@@ -87,22 +87,8 @@ def load_model(settings) -> Optional[torch.nn.Module]:
         logger.error(f'{model_path} does not exist')
         return None
     
-    # Try loading - handle both old (full model) and new (state_dict) formats
-    checkpoint = torch.load(model_path, weights_only=False, map_location=settings.device)
-    
-    if isinstance(checkpoint, dict):
-        # New format: state dict
-        model = settings.create_model()
-        model.load_state_dict(checkpoint)
-    else:
-        # Old format: full model
-        model = checkpoint
-    
-    model = model.to(settings.device)
-    
-    if settings.channels_last:
-        model = model.to(memory_format=torch.channels_last)
-    
+    model = settings.create_model()
+    load_checkpoint_weights(model, model_path)
     model.eval()
     return model
 

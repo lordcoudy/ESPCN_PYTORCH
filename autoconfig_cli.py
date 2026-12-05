@@ -9,16 +9,10 @@ Usage:
 """
 
 import sys
-from pathlib import Path
 
 import yaml
 
-try:
-    from yaml import CLoader as Loader
-except ImportError:
-    from yaml import Loader
-
-from autoconfig import AutoConfig, MachineSpecs, detect_and_configure
+from autoconfig import AutoConfig, MachineSpecs, build_argument_parser, detect_and_configure
 
 
 def compare_settings(current_path: str = "settings.yaml"):
@@ -30,7 +24,7 @@ def compare_settings(current_path: str = "settings.yaml"):
     # Load current settings
     try:
         with open(current_path, 'r') as f:
-            current = yaml.load(f, Loader=Loader)
+            current = yaml.safe_load(f)
     except FileNotFoundError:
         print(f"Error: {current_path} not found")
         return
@@ -160,67 +154,30 @@ def interactive_configure():
 
 
 def main():
-    if len(sys.argv) == 1:
-        # No arguments - show interactive wizard
-        interactive_configure()
-    
-    elif '--help' in sys.argv or '-h' in sys.argv:
-        print(__doc__)
-        print("\nOptions:")
-        print("  --apply          Apply autoconfiguration to settings.yaml")
-        print("  --compare        Compare current settings with recommendations")
-        print("  --info           Show hardware information")
-        print("  --interactive    Run interactive configuration wizard")
-        print("  --save FILE      Save configuration to FILE")
-        print("  --upscale N      Set upscale factor (2, 3, 4, or 8)")
-        print("  --quiet          Suppress verbose output")
-        print("  --help, -h       Show this help message")
-    
-    elif '--info' in sys.argv:
+    parser = build_argument_parser()
+    parser.add_argument('--info', action='store_true', help='Show hardware information')
+    parser.add_argument('--compare', action='store_true', help='Compare current settings with recommendations')
+    parser.add_argument('--interactive', action='store_true', help='Run the interactive configuration wizard')
+    args = parser.parse_args()
+
+    if args.info:
         show_hardware_info()
-    
-    elif '--compare' in sys.argv:
+    elif args.compare:
         compare_settings()
-    
-    elif '--interactive' in sys.argv:
+    elif args.interactive or len(sys.argv) == 1:
         interactive_configure()
-    
     else:
-        # Parse arguments
-        apply = '--apply' in sys.argv
-        save_to = None
-        quiet = '--quiet' in sys.argv
-        upscale_factor = None
-        
-        if '--save' in sys.argv:
-            idx = sys.argv.index('--save')
-            if idx + 1 < len(sys.argv):
-                save_to = sys.argv[idx + 1]
-        
-        if '--upscale' in sys.argv:
-            idx = sys.argv.index('--upscale')
-            if idx + 1 < len(sys.argv):
-                try:
-                    upscale_factor = int(sys.argv[idx + 1])
-                    if upscale_factor not in [2, 3, 4, 8]:
-                        print(f"Error: upscale factor must be 2, 3, 4, or 8 (got {upscale_factor})")
-                        sys.exit(1)
-                except ValueError:
-                    print(f"Error: invalid upscale factor: {sys.argv[idx + 1]}")
-                    sys.exit(1)
-        
-        # Run autoconfiguration
         detect_and_configure(
-            apply=apply,
-            save_to=save_to,
-            print_info=not quiet,
-            upscale_factor=upscale_factor
+            apply=args.apply,
+            save_to=args.save_to,
+            print_info=not args.quiet,
+            upscale_factor=args.upscale_factor
         )
-        
-        if apply:
+
+        if args.apply:
             print("\n✓ Settings applied successfully!")
-        elif save_to:
-            print(f"\n✓ Settings saved to: {save_to}")
+        elif args.save_to:
+            print(f"\n✓ Settings saved to: {args.save_to}")
 
 
 if __name__ == "__main__":
