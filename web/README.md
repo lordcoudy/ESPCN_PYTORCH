@@ -25,7 +25,6 @@ A modern web interface for training, evaluating, and monitoring ESPCN (Efficient
 - Model preloading for continued training
 
 ### ⚙️ Settings Management
-- Visual settings editor
 - YAML configuration editor
 - Hot-reload settings without restart
 - Advanced optimization options (mixed precision, compile, fused optimizer, etc.)
@@ -50,14 +49,15 @@ A modern web interface for training, evaluating, and monitoring ESPCN (Efficient
 
 ### Installation
 
-1. Install dependencies:
+1. Install the locked model dependencies and the web requirements from the repository root.
 ```bash
-pip install -r requirements.txt
+poetry install --no-root
+poetry run python -m pip install -r requirements.txt
 ```
 
-2. Start the web server:
+2. Start the web server.
 ```bash
-python web_server.py
+poetry run python web_server.py
 ```
 
 3. Open your browser at `http://localhost:5000`
@@ -83,14 +83,18 @@ python web_server.py
 ### Command Line Options
 
 ```bash
-python web_server.py --host 0.0.0.0 --port 5000 --debug
+poetry run python web_server.py --host 127.0.0.1 --port 5000 --debug
 ```
 
-- `--host`: Host to bind to (default: `0.0.0.0`)
-- `--port`: Port to bind to (default: `5000`)
-- `--debug`: Enable Flask debug mode
+- `--host` selects a loopback address and defaults to `127.0.0.1`.
+- `--port` defaults to `5000`.
+- `--debug` enables debug logging and reloading.
+
+The dashboard is available on localhost. Use local port forwarding over SSH for remote access.
 
 ## API Endpoints
+
+Send POST requests with `Content-Type: application/json`. The browser uses the dashboard's origin.
 
 ### ⚡ Auto-Configuration
 - `GET /api/autoconfig/detect?upscale_factor=2` - Detect hardware and get recommendations
@@ -100,7 +104,7 @@ python web_server.py --host 0.0.0.0 --port 5000 --debug
 ### Settings
 - `GET /api/settings` - Get current settings
 - `POST /api/settings` - Save settings
-- `POST /api/settings/reset` - Reset settings singleton
+- `POST /api/settings/reset` - Clear cached settings
 
 ### Training
 - `POST /api/training/start` - Start training (`{"mode": "train"}`)
@@ -117,11 +121,11 @@ python web_server.py --host 0.0.0.0 --port 5000 --debug
 
 ### Models
 - `GET /api/models` - List all trained models
-- `POST /api/model/load` - Set model for preloading
+- `POST /api/model/load` - Select a `.pth` weight checkpoint from the models directory for preloading
 
 ### Results
 - `GET /api/results` - List all result sets
-- `GET /api/results/<path>` - Serve result image
+- `GET /api/results/results/<result-set>/<image>` - Serve a PNG or JPEG from a result set
 
 ### System
 - `GET /api/stats` - Get system statistics
@@ -132,7 +136,7 @@ python web_server.py --host 0.0.0.0 --port 5000 --debug
 
 ## Technology Stack
 
-- **Backend**: Flask, Flask-CORS
+- **Backend** is Flask.
 - **Frontend**: Vanilla JavaScript, CSS3
 - **Monitoring**: psutil
 - **Real-time Updates**: Server-Sent Events (SSE)

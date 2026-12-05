@@ -682,18 +682,6 @@ input[type="range"] {
 /* ============================================
    Settings Tab
    ============================================ */
-.settings-container {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--spacing-lg);
-}
-
-@media (max-width: 1200px) {
-    .settings-container {
-        grid-template-columns: 1fr;
-    }
-}
-
 #yaml-editor {
     width: 100%;
     height: 500px;
@@ -706,11 +694,6 @@ input[type="range"] {
     color: var(--text-primary);
     resize: vertical;
     line-height: 1.6;
-}
-
-.settings-form-container {
-    max-height: 550px;
-    overflow-y: auto;
 }
 
 /* ============================================
@@ -775,6 +758,19 @@ input[type="range"] {
     padding: var(--spacing-lg);
 }
 
+.checkpoint-count {
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    margin-bottom: 1rem;
+}
+
+.checkpoint-overflow {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    text-align: center;
+    margin-top: 0.5rem;
+}
+
 .checkpoint-list {
     max-height: 200px;
     overflow-y: auto;
@@ -836,6 +832,19 @@ input[type="range"] {
 
 .result-sets {
     list-style: none;
+}
+
+.result-set-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+}
+
+.result-image-count {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--text-muted);
 }
 
 .result-set-item {

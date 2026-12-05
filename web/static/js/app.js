@@ -35,6 +35,23 @@ function formatTime(seconds) {
     return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
+function element(tag, className = '', text = '') {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    return node;
+}
+
+function actionButton(icon, title, handler) {
+    const button = element('button', 'btn btn-icon');
+    button.type = 'button';
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.append(element('i', 'fas ' + icon));
+    button.addEventListener('click', handler);
+    return button;
+}
+
 function showToast(message, type = 'info') {
     const container = document.getElementById('toast-container');
     const toast = document.createElement('div');
@@ -47,10 +64,7 @@ function showToast(message, type = 'info') {
         info: 'fa-info-circle'
     };
 
-    toast.innerHTML = `
-        <i class="fas ${icons[type]}"></i>
-        <span>${message}</span>
-    `;
+    toast.append(element('i', 'fas ' + icons[type]), element('span', '', message));
 
     container.appendChild(toast);
 
@@ -152,11 +166,15 @@ function updateStats(stats) {
     // CPU cores
     const coresContainer = document.getElementById('cpu-cores');
     if (stats.cpu.per_cpu && coresContainer) {
-        coresContainer.innerHTML = stats.cpu.per_cpu.map((usage, i) => `
-            <div class="core-bar" title="Core ${i}: ${usage}%">
-                <div class="core-bar-fill" style="height: ${usage}%"></div>
-            </div>
-        `).join('');
+        const bars = stats.cpu.per_cpu.map((usage, index) => {
+            const bar = element('div', 'core-bar');
+            const fill = element('div', 'core-bar-fill');
+            bar.title = 'Core ' + index + ': ' + usage + '%';
+            fill.style.height = usage + '%';
+            bar.append(fill);
+            return bar;
+        });
+        coresContainer.replaceChildren(...bars);
     }
 
     // Memory
@@ -209,17 +227,22 @@ function updateGPUInfo(gpu) {
 
     if (gpu.available) {
         gpuStatus.textContent = gpu.type;
-        gpuInfo.innerHTML = `
-            <p class="gpu-available"><i class="fas fa-check-circle"></i> ${gpu.type} Available</p>
-            ${gpu.devices.map(device => `
-                <div class="system-details">
-                    <p><strong>Device:</strong> <span>${device.name}</span></p>
-                    ${device.memory_total ? `
-                        <p><strong>Memory:</strong> <span>${formatBytes(device.memory_allocated)} / ${formatBytes(device.memory_total)}</span></p>
-                    ` : ''}
-                </div>
-            `).join('')}
-        `;
+        const status = element('p', 'gpu-available');
+        status.append(element('i', 'fas fa-check-circle'), ' ' + gpu.type + ' Available');
+        gpuInfo.replaceChildren(status);
+        for (const device of gpu.devices) {
+            const details = element('div', 'system-details');
+            const name = element('p');
+            name.append(element('strong', '', 'Device:'), ' ', element('span', '', device.name));
+            details.append(name);
+            if (device.memory_total) {
+                const memory = element('p');
+                const usage = formatBytes(device.memory_allocated) + ' / ' + formatBytes(device.memory_total);
+                memory.append(element('strong', '', 'Memory:'), ' ', element('span', '', usage));
+                details.append(memory);
+            }
+            gpuInfo.append(details);
+        }
 
         if (gpu.devices[0]?.memory_total && gpu.devices[0]?.memory_allocated) {
             const memPercent = (gpu.devices[0].memory_allocated / gpu.devices[0].memory_total * 100);
@@ -277,30 +300,36 @@ function updateTrainingStatus(training) {
 function updateSystemInfo(system) {
     const grid = document.getElementById('system-info-grid');
     if (grid && system) {
-        grid.innerHTML = `
-            <div class="info-item">
-                <label>Platform</label>
-                <span>${system.platform} ${system.platform_release}</span>
-            </div>
-            <div class="info-item">
-                <label>Processor</label>
-                <span>${system.processor || 'Unknown'}</span>
-            </div>
-            <div class="info-item">
-                <label>Hostname</label>
-                <span>${system.hostname}</span>
-            </div>
-            <div class="info-item">
-                <label>Python Version</label>
-                <span>${system.python_version.split(' ')[0]}</span>
-            </div>
-        `;
+        const fields = [
+            ['Platform', system.platform + ' ' + system.platform_release],
+            ['Processor', system.processor || 'Unknown'],
+            ['Hostname', system.hostname],
+            ['Python Version', system.python_version.split(' ')[0]],
+        ];
+        grid.replaceChildren(...fields.map(([label, value]) => {
+            const item = element('div', 'info-item');
+            item.append(element('label', '', label), element('span', '', value));
+            return item;
+        }));
     }
 }
 
 // ============================================
 // Training Controls
 // ============================================
+const trainingFieldSelector = '#training-tab [data-setting]';
+
+function readTrainingField(field) {
+    switch (field.dataset.valueType) {
+        case 'int':
+            return parseInt(field.value, 10);
+        case 'float':
+            return parseFloat(field.value);
+        default:
+            return field.type === 'checkbox' ? field.checked : field.value;
+    }
+}
+
 function getTuningFormValues() {
     const tuningCheckbox = document.getElementById('train-enable-tuning');
     const trialsInput = document.getElementById('train-trials');
@@ -425,48 +454,14 @@ async function saveTrainingConfig() {
     try {
         const settings = await apiCall('/settings');
 
-        // Update settings from form
-        settings.upscale_factor = parseInt(document.getElementById('train-upscale').value);
-        settings.epochs_number = parseInt(document.getElementById('train-epochs').value);
-        settings.epoch = parseInt(document.getElementById('train-epochs').value); // Keep both for compatibility
-        settings.batch_size = parseInt(document.getElementById('train-batch-size').value);
-        settings.learning_rate = parseFloat(document.getElementById('train-lr').value);
-        settings.momentum = parseFloat(document.getElementById('train-momentum').value);
-        settings.weight_decay = parseFloat(document.getElementById('train-weight-decay').value);
-        settings.optimizer = document.getElementById('train-optimizer').value;
-        settings.checkpoint_frequency = parseInt(document.getElementById('train-checkpoint-freq').value);
-        settings.mixed_precision = document.getElementById('train-mixed-precision').checked;
-        settings.scheduler = document.getElementById('train-scheduler').checked;
-        settings.channels_last = document.getElementById('train-channels-last').checked;
-        settings.compile_model = document.getElementById('train-compile-model').checked;
-        settings.gradient_accumulation_steps = parseInt(document.getElementById('train-gradient-accum').value);
-        settings.tuning = document.getElementById('train-enable-tuning').checked;
-        const trialsValue = parseInt(document.getElementById('train-trials').value);
-        if (!Number.isNaN(trialsValue)) {
-            settings.trials = trialsValue;
+        for (const field of document.querySelectorAll(trainingFieldSelector)) {
+            const key = field.dataset.setting;
+            const value = readTrainingField(field);
+            if (key !== 'trials' || !Number.isNaN(value)) {
+                settings[key] = value;
+            }
         }
-
-        // Model architecture
-        settings.separable = document.getElementById('train-separable').checked;
-        settings.use_bn = document.getElementById('train-use-bn').checked;
-        settings.dropout_rate = parseFloat(document.getElementById('train-dropout-rate').value);
-        settings.optimized = document.getElementById('train-optimized').checked;
-        settings.num_classes = parseInt(document.getElementById('train-num-classes').value);
-
-        // Advanced optimizations
-        settings.cache_dataset = document.getElementById('train-cache-dataset').checked;
-        settings.use_fused_optimizer = document.getElementById('train-fused-optimizer').checked;
-        settings.persistent_workers = document.getElementById('train-persistent-workers').checked;
-
-        // Early stopping
-        settings.early_stopping = document.getElementById('train-early-stopping').checked;
-        settings.early_stopping_patience = parseInt(document.getElementById('train-es-patience').value);
-        settings.target_min_psnr = parseFloat(document.getElementById('train-target-psnr').value);
-        settings.stuck_level = parseInt(document.getElementById('train-stuck-level').value);
-
-        // Pruning
-        settings.pruning = document.getElementById('train-pruning').checked;
-        settings.prune_amount = parseFloat(document.getElementById('train-prune-amount').value);
+        settings.epoch = settings.epochs_number;
 
         // Preload
         settings.preload = document.getElementById('train-preload').checked;
@@ -537,10 +532,10 @@ function appendLog(log) {
     else if (log.message.toLowerCase().includes('warning')) messageClass = 'warning';
     else if (log.message.toLowerCase().includes('success') || log.message.toLowerCase().includes('saved')) messageClass = 'success';
 
-    entry.innerHTML = `
-        <span class="log-timestamp">${timestamp}</span>
-        <span class="log-message ${messageClass}">${log.message}</span>
-    `;
+    entry.append(
+        element('span', 'log-timestamp', timestamp),
+        element('span', 'log-message ' + messageClass, log.message)
+    );
 
     container.appendChild(entry);
     container.scrollTop = container.scrollHeight;
@@ -564,9 +559,6 @@ async function loadSettings() {
         // Update YAML editor
         document.getElementById('yaml-editor').value = jsyaml.dump(settings);
 
-        // Update visual form
-        generateSettingsForm(settings);
-
         // Update training form
         updateTrainingForm(settings);
     } catch (error) {
@@ -574,90 +566,25 @@ async function loadSettings() {
     }
 }
 
-function generateSettingsForm(settings) {
-    const container = document.getElementById('settings-form-container');
-    let html = '';
-
-    for (const [key, value] of Object.entries(settings)) {
-        const inputId = `setting-${key}`;
-
-        if (typeof value === 'boolean') {
-            html += `
-                <div class="form-group checkbox-group">
-                    <label>
-                        <input type="checkbox" id="${inputId}" ${value ? 'checked' : ''}>
-                        <span>${formatKey(key)}</span>
-                    </label>
-                </div>
-            `;
-        } else if (typeof value === 'number') {
-            html += `
-                <div class="form-group">
-                    <label for="${inputId}">${formatKey(key)}</label>
-                    <input type="number" id="${inputId}" value="${value}" step="any">
-                </div>
-            `;
-        } else if (typeof value === 'string') {
-            html += `
-                <div class="form-group">
-                    <label for="${inputId}">${formatKey(key)}</label>
-                    <input type="text" id="${inputId}" value="${value}">
-                </div>
-            `;
+function updateTrainingForm(settings) {
+    for (const field of document.querySelectorAll(trainingFieldSelector)) {
+        const key = field.dataset.setting;
+        const value = settings[key];
+        if (field.type === 'checkbox') {
+            field.checked = field.defaultChecked ? value !== false : Boolean(value);
+        } else if (key === 'epochs_number') {
+            field.value = value || settings.epoch;
+        } else if (field.hasAttribute('data-use-default')) {
+            field.value = value || Number(field.defaultValue);
+        } else {
+            field.value = value;
         }
     }
 
-    container.innerHTML = html;
-}
-
-function formatKey(key) {
-    return key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-}
-
-function updateTrainingForm(settings) {
-    document.getElementById('train-upscale').value = settings.upscale_factor;
-    document.getElementById('train-epochs').value = settings.epochs_number || settings.epoch;
-    document.getElementById('train-batch-size').value = settings.batch_size;
-    document.getElementById('train-lr').value = settings.learning_rate;
-    document.getElementById('train-momentum').value = settings.momentum || 0.9;
-    document.getElementById('train-weight-decay').value = settings.weight_decay || 0.0;
-    document.getElementById('train-optimizer').value = settings.optimizer;
-    document.getElementById('train-checkpoint-freq').value = settings.checkpoint_frequency || 100;
-    document.getElementById('train-mixed-precision').checked = settings.mixed_precision || false;
-    document.getElementById('train-scheduler').checked = settings.scheduler !== false;
-    document.getElementById('train-channels-last').checked = settings.channels_last || false;
-    document.getElementById('train-compile-model').checked = settings.compile_model || false;
-    document.getElementById('train-gradient-accum').value = settings.gradient_accumulation_steps || 1;
-    document.getElementById('train-enable-tuning').checked = settings.tuning || false;
-    document.getElementById('train-trials').value = settings.trials || 50;
-
-    // Model architecture
-    document.getElementById('train-separable').checked = settings.separable !== false;
-    document.getElementById('train-use-bn').checked = settings.use_bn || false;
-    document.getElementById('train-dropout-rate').value = settings.dropout_rate || 0;
     document.getElementById('dropout-rate-value').textContent = (settings.dropout_rate || 0).toFixed(2);
-    document.getElementById('train-optimized').checked = settings.optimized || false;
-    document.getElementById('train-num-classes').value = settings.num_classes || 5;
-
-    // Show/hide optimized options
+    document.getElementById('prune-amount-value').textContent = (settings.prune_amount || 0.1).toFixed(2);
     document.getElementById('num-classes-group').style.display =
         settings.optimized ? 'block' : 'none';
-
-    // Advanced optimizations
-    document.getElementById('train-cache-dataset').checked = settings.cache_dataset || false;
-    document.getElementById('train-fused-optimizer').checked = settings.use_fused_optimizer || false;
-    document.getElementById('train-persistent-workers').checked = settings.persistent_workers || false;
-
-    // Early stopping
-    document.getElementById('train-early-stopping').checked = settings.early_stopping !== false;
-    document.getElementById('train-es-patience').value = settings.early_stopping_patience || 50;
-    document.getElementById('train-target-psnr').value = settings.target_min_psnr || 26;
-    document.getElementById('train-stuck-level').value = settings.stuck_level || 30;
-
-    // Pruning
-    document.getElementById('train-pruning').checked = settings.pruning || false;
-    document.getElementById('train-prune-amount').value = settings.prune_amount || 0.1;
-    document.getElementById('prune-amount-value').textContent = (settings.prune_amount || 0.1).toFixed(2);
 
     // Show/hide conditional fields
     document.getElementById('prune-amount-group').style.display =
@@ -720,49 +647,36 @@ function renderModels(models) {
         return;
     }
 
-    grid.innerHTML = models.map(model => {
-        const tags = [];
-        if (model.name.includes('mps')) tags.push('<span class="model-tag mps">MPS</span>');
-        if (model.name.includes('cuda')) tags.push('<span class="model-tag cuda">CUDA</span>');
-        if (model.name.includes('tuning')) tags.push('<span class="model-tag">Tuned</span>');
-        if (model.name.includes('separable')) tags.push('<span class="model-tag">Separable</span>');
+    grid.replaceChildren();
+    for (const model of models) {
+        const card = element('div', 'model-card');
+        const header = element('div', 'model-card-header');
+        const meta = element('div', 'model-meta');
+        for (const [tag, label] of [['mps', 'MPS'], ['cuda', 'CUDA'], ['tuning', 'Tuned'], ['separable', 'Separable']]) {
+            if (model.name.includes(tag)) {
+                meta.append(element('span', 'model-tag ' + tag, label));
+            }
+        }
+        meta.append(actionButton('fa-trash', 'Delete model', () => deleteModel(model.name)));
+        header.append(element('h4', '', model.name), meta);
 
-        return `
-            <div class="model-card">
-                <div class="model-card-header">
-                    <h4>${model.name}</h4>
-                    <div class="model-meta">
-                        ${tags.join('')}
-                        <button class="btn btn-icon" title="Delete model" onclick="deleteModel('${model.name}')">
-                            <i class="fas fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-                <div class="model-card-body">
-                    <p style="color: var(--text-secondary); font-size: 0.875rem; margin-bottom: 1rem;">
-                        ${model.checkpoints.length} checkpoint(s)
-                    </p>
-                    <div class="checkpoint-list">
-                        ${model.checkpoints.slice(0, 5).map(ckp => `
-                            <div class="checkpoint-item">
-                                <span class="checkpoint-name">${ckp.name}</span>
-                                <div class="checkpoint-actions">
-                                    <button class="btn btn-icon" onclick="loadModel('${ckp.path}')" title="Load Model">
-                                        <i class="fas fa-upload"></i>
-                                    </button>
-                                </div>
-                            </div>
-                        `).join('')}
-                        ${model.checkpoints.length > 5 ? `
-                            <p style="color: var(--text-muted); font-size: 0.75rem; text-align: center; margin-top: 0.5rem;">
-                                +${model.checkpoints.length - 5} more checkpoints
-                            </p>
-                        ` : ''}
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
+        const body = element('div', 'model-card-body');
+        const count = element('p', 'checkpoint-count', model.checkpoints.length + ' checkpoint(s)');
+        const checkpoints = element('div', 'checkpoint-list');
+        for (const checkpoint of model.checkpoints.slice(0, 5)) {
+            const item = element('div', 'checkpoint-item');
+            const actions = element('div', 'checkpoint-actions');
+            actions.append(actionButton('fa-upload', 'Load Model', () => loadModel(checkpoint.path)));
+            item.append(element('span', 'checkpoint-name', checkpoint.name), actions);
+            checkpoints.append(item);
+        }
+        if (model.checkpoints.length > 5) {
+            checkpoints.append(element('p', 'checkpoint-overflow', '+' + (model.checkpoints.length - 5) + ' more checkpoints'));
+        }
+        body.append(count, checkpoints);
+        card.append(header, body);
+        grid.append(card);
+    }
 }
 
 async function loadModel(path) {
@@ -806,21 +720,18 @@ function renderResultSets(results) {
         return;
     }
 
-    list.innerHTML = results.map(result => `
-        <li class="result-set-item" data-path="${result.path}" onclick="selectResultSet('${result.path}')">
-            <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
-                <div>
-                    ${result.name}
-                    <span style="display: block; font-size: 0.75rem; color: var(--text-muted);">
-                        ${result.images.length} images
-                    </span>
-                </div>
-                <button class="btn btn-icon" title="Delete results" onclick="deleteResultSet(event, '${result.name}')">
-                    <i class="fas fa-trash"></i>
-                </button>
-            </div>
-        </li>
-    `).join('');
+    list.replaceChildren();
+    for (const result of results) {
+        const item = element('li', 'result-set-item');
+        const row = element('div', 'result-set-row');
+        const name = element('div', '', result.name);
+        name.append(element('span', 'result-image-count', result.images.length + ' images'));
+        row.append(name, actionButton('fa-trash', 'Delete results', event => deleteResultSet(event, result.name)));
+        item.dataset.path = result.path;
+        item.addEventListener('click', () => selectResultSet(result.path));
+        item.append(row);
+        list.append(item);
+    }
 }
 
 function selectResultSet(path) {
@@ -872,12 +783,20 @@ function renderGallery(images) {
         return;
     }
 
-    gallery.innerHTML = images.map((img, index) => `
-        <div class="gallery-item" onclick="openLightbox(${index})">
-            <img src="/api/results/${img.path}" alt="${img.name}" loading="lazy">
-            <span class="gallery-item-name">${img.name}</span>
-        </div>
-    `).join('');
+    gallery.replaceChildren(...images.map((image, index) => {
+        const item = element('div', 'gallery-item');
+        const thumbnail = element('img');
+        thumbnail.src = resultImageUrl(image.path);
+        thumbnail.alt = image.name;
+        thumbnail.loading = 'lazy';
+        item.append(thumbnail, element('span', 'gallery-item-name', image.name));
+        item.addEventListener('click', () => openLightbox(index));
+        return item;
+    }));
+}
+
+function resultImageUrl(path) {
+    return '/api/results/' + path.split('/').map(encodeURIComponent).join('/');
 }
 
 function openLightbox(index) {
@@ -887,7 +806,7 @@ function openLightbox(index) {
     const info = document.getElementById('lightbox-info');
 
     const img = state.lightboxImages[index];
-    image.src = `/api/results/${img.path}`;
+    image.src = resultImageUrl(img.path);
     info.textContent = `${img.name} (${index + 1}/${state.lightboxImages.length})`;
 
     lightbox.classList.add('active');
@@ -912,7 +831,7 @@ function updateLightboxImage() {
     const info = document.getElementById('lightbox-info');
     const img = state.lightboxImages[state.lightboxIndex];
 
-    image.src = `/api/results/${img.path}`;
+    image.src = resultImageUrl(img.path);
     info.textContent = `${img.name} (${state.lightboxIndex + 1}/${state.lightboxImages.length})`;
 }
 
@@ -968,11 +887,15 @@ async function detectHardware() {
 
             const gpuDetails = document.getElementById('gpu-details');
             if (hw.gpu.has_cuda) {
-                gpuDetails.innerHTML = `<strong>${hw.gpu.cuda_device_name}</strong><br>VRAM: ${hw.gpu.cuda_memory_gb} GB`;
+                gpuDetails.replaceChildren(
+                    element('strong', '', hw.gpu.cuda_device_name),
+                    element('br'),
+                    'VRAM: ' + hw.gpu.cuda_memory_gb + ' GB'
+                );
             } else if (hw.gpu.has_mps) {
-                gpuDetails.innerHTML = `<strong>Apple Neural Engine (MPS)</strong>`;
+                gpuDetails.replaceChildren(element('strong', '', 'Apple Neural Engine (MPS)'));
             } else {
-                gpuDetails.innerHTML = `<em>No dedicated GPU detected</em>`;
+                gpuDetails.replaceChildren(element('em', '', 'No dedicated GPU detected'));
             }
 
             // Update device badge
@@ -1053,13 +976,13 @@ async function compareSettings() {
         const result = await apiCall('/autoconfig/compare');
 
         if (result.success) {
-            tbody.innerHTML = '';
+            tbody.replaceChildren();
 
             const comparison = result.comparison;
             let matchCount = 0;
             let totalCount = 0;
 
-            for (const [category, items] of Object.entries(comparison)) {
+            for (const items of Object.values(comparison)) {
                 for (const [key, comparison_data] of Object.entries(items)) {
                     totalCount++;
                     const current = comparison_data.current;
@@ -1071,16 +994,21 @@ async function compareSettings() {
                     const row = document.createElement('tr');
                     row.className = matches ? 'match' : 'mismatch';
 
-                    const status = matches ?
-                        '<span class="badge success"><i class="fas fa-check"></i> Match</span>' :
-                        '<span class="badge warning"><i class="fas fa-exclamation"></i> Different</span>';
-
-                    row.innerHTML = `
-                        <td><strong>${key}</strong></td>
-                        <td>${JSON.stringify(current)}</td>
-                        <td>${JSON.stringify(recommended)}</td>
-                        <td>${status}</td>
-                    `;
+                    const status = element('span', matches ? 'badge success' : 'badge warning');
+                    status.append(
+                        element('i', matches ? 'fas fa-check' : 'fas fa-exclamation'),
+                        matches ? ' Match' : ' Different'
+                    );
+                    const label = element('td');
+                    label.append(element('strong', '', key));
+                    const statusCell = element('td');
+                    statusCell.append(status);
+                    row.append(
+                        label,
+                        element('td', '', JSON.stringify(current)),
+                        element('td', '', JSON.stringify(recommended)),
+                        statusCell
+                    );
 
                     tbody.appendChild(row);
                 }
@@ -1196,8 +1124,3 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initial data load
     loadSettings();
 });
-
-// Make functions available globally for onclick handlers
-window.loadModel = loadModel;
-window.selectResultSet = selectResultSet;
-window.openLightbox = openLightbox;

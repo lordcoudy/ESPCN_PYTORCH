@@ -8,7 +8,9 @@
     <link rel="stylesheet" href="/static/css/style.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.3.2/js-yaml.min.js"
+        integrity="sha384-uwLg6oO8ZhFG2SuQfgmkMtosjtrFYlkPspa/cXS+b3D8GLRTHMDl/mTwqImdlKQO"
+        crossorigin="anonymous"></script>
 </head>
 
 <body>
@@ -392,7 +394,7 @@
                             <form id="training-config-form">
                                 <div class="form-group">
                                     <label>Upscale Factor</label>
-                                    <select id="train-upscale">
+                                    <select id="train-upscale" data-setting="upscale_factor" data-value-type="int">
                                         <option value="2">2x</option>
                                         <option value="3">3x</option>
                                         <option value="4">4x</option>
@@ -401,11 +403,11 @@
                                 </div>
                                 <div class="form-group">
                                     <label>Number of Epochs</label>
-                                    <input type="number" id="train-epochs" value="2000" min="1">
+                                    <input type="number" id="train-epochs" data-setting="epochs_number" data-value-type="int" value="2000" min="1">
                                 </div>
                                 <div class="form-group">
                                     <label>Batch Size</label>
-                                    <select id="train-batch-size">
+                                    <select id="train-batch-size" data-setting="batch_size" data-value-type="int">
                                         <option value="8">8</option>
                                         <option value="16" selected>16</option>
                                         <option value="32">32</option>
@@ -414,11 +416,11 @@
                                 </div>
                                 <div class="form-group">
                                     <label>Learning Rate</label>
-                                    <input type="number" id="train-lr" value="0.001" step="0.0001" min="0">
+                                    <input type="number" id="train-lr" data-setting="learning_rate" data-value-type="float" value="0.001" step="0.0001" min="0">
                                 </div>
                                 <div class="form-group">
                                     <label>Optimizer</label>
-                                    <select id="train-optimizer">
+                                    <select id="train-optimizer" data-setting="optimizer">
                                         <option value="adam">Adam</option>
                                         <option value="adamw">AdamW</option>
                                         <option value="sgd">SGD</option>
@@ -426,53 +428,53 @@
                                 </div>
                                 <div class="form-group">
                                     <label>Momentum (for SGD)</label>
-                                    <input type="number" id="train-momentum" value="0.9" step="0.01" min="0" max="1">
+                                    <input type="number" id="train-momentum" data-setting="momentum" data-value-type="float" data-use-default value="0.9" step="0.01" min="0" max="1">
                                 </div>
                                 <div class="form-group">
                                     <label>Weight Decay</label>
-                                    <input type="number" id="train-weight-decay" value="0.0" step="0.0001" min="0">
+                                    <input type="number" id="train-weight-decay" data-setting="weight_decay" data-value-type="float" data-use-default value="0.0" step="0.0001" min="0">
                                 </div>
                                 <div class="form-group">
                                     <label>Checkpoint Frequency (every N epochs)</label>
-                                    <input type="number" id="train-checkpoint-freq" value="100" min="1">
+                                    <input type="number" id="train-checkpoint-freq" data-setting="checkpoint_frequency" data-value-type="int" data-use-default value="100" min="1">
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-mixed-precision">
+                                        <input type="checkbox" id="train-mixed-precision" data-setting="mixed_precision">
                                         <span>Mixed Precision Training (CUDA only)</span>
                                     </label>
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-scheduler" checked>
+                                        <input type="checkbox" id="train-scheduler" data-setting="scheduler" checked>
                                         <span>Use Learning Rate Scheduler</span>
                                     </label>
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-channels-last">
+                                        <input type="checkbox" id="train-channels-last" data-setting="channels_last">
                                         <span>Channels Last Format</span>
                                     </label>
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-compile-model">
+                                        <input type="checkbox" id="train-compile-model" data-setting="compile_model">
                                         <span>Compile Model (PyTorch 2.0+)</span>
                                     </label>
                                 </div>
                                 <div class="form-group">
                                     <label>Gradient Accumulation Steps</label>
-                                    <input type="number" id="train-gradient-accum" value="1" min="1" max="10">
+                                    <input type="number" id="train-gradient-accum" data-setting="gradient_accumulation_steps" data-value-type="int" data-use-default value="1" min="1" max="10">
                                 </div>
                                 <div class="form-group checkbox-group">
                                     <label>
-                                        <input type="checkbox" id="train-enable-tuning">
+                                        <input type="checkbox" id="train-enable-tuning" data-setting="tuning">
                                         <span>Run hyperparameter tuning before training</span>
                                     </label>
                                 </div>
                                 <div class="form-group">
                                     <label>Tuning Trials</label>
-                                    <input type="number" id="train-trials" value="50" min="1">
+                                    <input type="number" id="train-trials" data-setting="trials" data-value-type="int" data-use-default value="50" min="1">
                                 </div>
                             </form>
                         </div>
@@ -513,40 +515,40 @@
                         <div class="card-body">
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-separable" checked>
+                                    <input type="checkbox" id="train-separable" data-setting="separable" checked>
                                     <span>Separable Convolutions</span>
                                 </label>
                             </div>
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-use-bn">
+                                    <input type="checkbox" id="train-use-bn" data-setting="use_bn">
                                     <span>Batch Normalization</span>
                                 </label>
                             </div>
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-optimized">
+                                    <input type="checkbox" id="train-optimized" data-setting="optimized">
                                     <span>Object-Aware ESPCN (Class-specific SR)</span>
                                 </label>
                             </div>
                             <div class="form-group" id="num-classes-group" style="display:none;">
                                 <label>Number of Classes</label>
-                                <input type="number" id="train-num-classes" value="5" min="1" max="20">
+                                <input type="number" id="train-num-classes" data-setting="num_classes" data-value-type="int" data-use-default value="5" min="1" max="20">
                             </div>
                             <div class="form-group">
                                 <label>Dropout Rate</label>
-                                <input type="range" id="train-dropout-rate" min="0" max="0.5" step="0.05" value="0">
+                                <input type="range" id="train-dropout-rate" data-setting="dropout_rate" data-value-type="float" data-use-default min="0" max="0.5" step="0.05" value="0">
                                 <span id="dropout-rate-value">0.0</span>
                             </div>
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-pruning">
+                                    <input type="checkbox" id="train-pruning" data-setting="pruning">
                                     <span>Enable Pruning</span>
                                 </label>
                             </div>
                             <div class="form-group" id="prune-amount-group" style="display:none;">
                                 <label>Prune Amount</label>
-                                <input type="range" id="train-prune-amount" min="0" max="0.5" step="0.05" value="0.1">
+                                <input type="range" id="train-prune-amount" data-setting="prune_amount" data-value-type="float" data-use-default min="0" max="0.5" step="0.05" value="0.1">
                                 <span id="prune-amount-value">0.1</span>
                             </div>
                         </div>
@@ -559,39 +561,39 @@
                         <div class="card-body">
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-cache-dataset">
+                                    <input type="checkbox" id="train-cache-dataset" data-setting="cache_dataset">
                                     <span>Cache Dataset in RAM</span>
                                 </label>
                             </div>
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-fused-optimizer">
+                                    <input type="checkbox" id="train-fused-optimizer" data-setting="use_fused_optimizer">
                                     <span>Use Fused Optimizer (CUDA only)</span>
                                 </label>
                             </div>
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-persistent-workers">
+                                    <input type="checkbox" id="train-persistent-workers" data-setting="persistent_workers">
                                     <span>Persistent Workers</span>
                                 </label>
                             </div>
                             <div class="form-group checkbox-group">
                                 <label>
-                                    <input type="checkbox" id="train-early-stopping" checked>
+                                    <input type="checkbox" id="train-early-stopping" data-setting="early_stopping" checked>
                                     <span>Early Stopping</span>
                                 </label>
                             </div>
                             <div class="form-group" id="early-stopping-group">
                                 <label>Early Stopping Patience (epochs)</label>
-                                <input type="number" id="train-es-patience" value="50" min="1">
+                                <input type="number" id="train-es-patience" data-setting="early_stopping_patience" data-value-type="int" data-use-default value="50" min="1">
                             </div>
                             <div class="form-group" id="target-psnr-group">
                                 <label>Target Minimum PSNR (dB)</label>
-                                <input type="number" id="train-target-psnr" value="26" min="0" step="0.5">
+                                <input type="number" id="train-target-psnr" data-setting="target_min_psnr" data-value-type="float" data-use-default value="26" min="0" step="0.5">
                             </div>
                             <div class="form-group" id="stuck-level-group">
                                 <label>Stuck Level (restart if stuck below target)</label>
-                                <input type="number" id="train-stuck-level" value="30" min="1">
+                                <input type="number" id="train-stuck-level" data-setting="stuck_level" data-value-type="int" data-use-default value="30" min="1">
                             </div>
                         </div>
                     </div>
@@ -634,31 +636,20 @@
                     <p>Configure all ESPCN parameters</p>
                 </div>
 
-                <div class="settings-container">
-                    <div class="card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-code"></i> YAML Configuration</h3>
-                            <div class="card-actions">
-                                <button class="btn btn-secondary" id="btn-reload-settings">
-                                    <i class="fas fa-sync"></i> Reload
-                                </button>
-                                <button class="btn btn-primary" id="btn-save-yaml">
-                                    <i class="fas fa-save"></i> Save
-                                </button>
-                            </div>
-                        </div>
-                        <div class="card-body">
-                            <textarea id="yaml-editor" spellcheck="false"></textarea>
+                <div class="card">
+                    <div class="card-header">
+                        <h3><i class="fas fa-code"></i> YAML Configuration</h3>
+                        <div class="card-actions">
+                            <button class="btn btn-secondary" id="btn-reload-settings">
+                                <i class="fas fa-sync"></i> Reload
+                            </button>
+                            <button class="btn btn-primary" id="btn-save-yaml">
+                                <i class="fas fa-save"></i> Save
+                            </button>
                         </div>
                     </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h3><i class="fas fa-sliders-h"></i> Visual Settings Editor</h3>
-                        </div>
-                        <div class="card-body settings-form-container" id="settings-form-container">
-                            <!-- Dynamic form will be generated here -->
-                        </div>
+                    <div class="card-body">
+                        <textarea id="yaml-editor" spellcheck="false"></textarea>
                     </div>
                 </div>
             </section>
