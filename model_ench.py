@@ -63,7 +63,8 @@ class ObjectAwareESPCN(nn.Module):
         num_classes: int, 
         upscale_factor: int, 
         num_channels: int = 1, 
-        separable: bool = False
+        separable: bool = False,
+        dropout_rate: float = 0.0,
     ):
         super().__init__()
         self.num_classes = num_classes
@@ -72,7 +73,8 @@ class ObjectAwareESPCN(nn.Module):
             ESPCN(
                 upscale_factor=upscale_factor,
                 num_channels=num_channels,
-                separable=separable
+                separable=separable,
+                dropout_rate=dropout_rate,
             ) for _ in range(num_classes)
         ])
 

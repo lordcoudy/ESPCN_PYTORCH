@@ -1,6 +1,6 @@
 import multiprocessing
 from functools import cache
-from os.path import exists, join
+from os.path import join
 
 import numpy
 import progress.bar
@@ -84,6 +84,8 @@ class Settings:
         
         # New optimization settings
         self.gradient_accumulation_steps = self.dictionary.get('gradient_accumulation_steps', 1)
+        if self.gradient_accumulation_steps < 1:
+            raise ValueError("gradient_accumulation_steps must be positive")
         self.use_fused_optimizer = self.dictionary.get('use_fused_optimizer', False)
         self.cache_dataset = self.dictionary.get('cache_dataset', False)
         self.compile_mode = self.dictionary.get('compile_mode', 'default')  # default, reduce-overhead, max-autotune
@@ -123,104 +125,85 @@ class Settings:
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
         
-        self._model = self.create_model()
-        if self.mode == 'train' and self.preload and exists(self.preload_path):
+        self._model = self.create_training_model()
+        self._criterion = nn.MSELoss().to(self._device)
+        self._optimizer = self.create_optimizer(self._model)
+        device_type = self._device.type
+        self._scaler = torch.amp.GradScaler(
+            device='cuda' if device_type == 'cuda' else 'cpu',
+            enabled=self.mixed_precision and device_type == 'cuda'
+        )
+        self._training_data_loader = self.create_data_loader(train_set, self._batch_size, shuffle=True)
+        self._testing_data_loader = self.create_data_loader(test_set, self.test_batch_size)
+        self._validation_data_loader = self.create_data_loader(val_set, self.test_batch_size)
+        self.reset_scheduler()
+
+    def create_training_model(self):
+        model = self.create_model()
+        if self.mode == 'train' and self.preload:
             from utils import load_checkpoint_weights
-            load_checkpoint_weights(self._model, self.preload_path)
-        
-        if self.compile_model and hasattr(torch, 'compile') and not (self.mps and torch.backends.mps.is_available()):
+            load_checkpoint_weights(model, self.preload_path)
+
+        if self.compile_model and self.device.type != 'mps':
             try:
-                # Compile modes: default (balanced), reduce-overhead (lower latency), max-autotune (best perf)
-                compile_mode = self.compile_mode if self.compile_mode in ['default', 'reduce-overhead', 'max-autotune'] else 'default'
-                self._model = torch.compile(self._model, backend='inductor', mode=compile_mode)
+                model = torch.compile(model, backend='inductor', mode=self.compile_mode)
             except Exception as e:
                 import logging
                 logging.warning(f"torch.compile failed, continuing without compilation: {e}")
-        
-        self._criterion = nn.MSELoss().to(self._device)
-        
-        # Use fused optimizers when available for ~10-20% speedup
-        fused_available = self.use_fused_optimizer and self._device.type == 'cuda'
-        
-        if self._optimizer_type == 'SGD':
-            self._optimizer = optim.SGD(
-                self._model.parameters(), 
-                lr=self._lr, 
-                momentum=self._momentum, 
-                weight_decay=self._weight_decay,
-                fused=fused_available
-            )
-        elif self._optimizer_type.lower() == 'adamw':
-            self._optimizer = optim.AdamW(
-                self._model.parameters(), 
-                lr=self._lr, 
-                weight_decay=self._weight_decay,
-                fused=fused_available
-            )
-        else:  # Adam
-            self._optimizer = optim.Adam(
-                self._model.parameters(), 
-                lr=self._lr, 
-                weight_decay=self._weight_decay,
-                fused=fused_available
-            )
-        # Determine device type for GradScaler (MPS uses CPU scaler as MPS doesn't support native AMP scaler)
-        device_type = str(self._device.type)
-        scaler_enabled = self.mixed_precision and device_type == 'cuda'  # AMP GradScaler only supported on CUDA
-        self._scaler = torch.amp.GradScaler(device='cuda' if device_type == 'cuda' else 'cpu', enabled=scaler_enabled)
-        # Optimized DataLoader settings
-        # pin_memory: Faster CPU->GPU transfer (CUDA only)
-        # persistent_workers: Keep workers alive between epochs (reduces spawn overhead)
-        # prefetch_factor: Number of batches loaded in advance per worker
-        # NOTE: On MPS, use 0 workers to avoid multiprocessing deadlocks
-        pin_mem = self.cuda and torch.cuda.is_available()
-        effective_threads = 0 if self.mps else self.threads  # MPS: disable multiprocessing
-        persistent = self.persistent_workers and effective_threads > 0
-        prefetch = 4 if persistent else 2  # Higher prefetch with persistent workers
-        
-        self._training_data_loader = DataLoader(
-            dataset=train_set, 
-            num_workers=effective_threads,
-            batch_size=self._batch_size, 
-            shuffle=True,
-            pin_memory=pin_mem,
+        return model
+
+    def create_optimizer(self, model, *, name=None, lr=None, weight_decay=None):
+        name = (self._optimizer_type if name is None else name).lower()
+        options = {
+            'lr': self._lr if lr is None else lr,
+            'weight_decay': self._weight_decay if weight_decay is None else weight_decay,
+            'fused': self.use_fused_optimizer and self.device.type == 'cuda',
+        }
+        optimizers = {'adam': optim.Adam, 'adamw': optim.AdamW, 'sgd': optim.SGD}
+        if name not in optimizers:
+            raise ValueError(f"Unsupported optimizer: {name}")
+        if name == 'sgd':
+            options['momentum'] = self._momentum
+        return optimizers[name](model.parameters(), **options)
+
+    def create_data_loader(self, dataset, batch_size, *, shuffle=False):
+        workers = 0 if self.device.type == 'mps' else self.threads
+        persistent = self.persistent_workers and workers > 0
+        return DataLoader(
+            dataset=dataset,
+            num_workers=workers,
+            batch_size=batch_size,
+            shuffle=shuffle,
+            pin_memory=self.device.type == 'cuda',
             persistent_workers=persistent,
-            prefetch_factor=prefetch if effective_threads > 0 else None,
-            worker_init_fn=worker_init_fn if effective_threads > 0 else None
+            prefetch_factor=(4 if persistent else 2) if workers > 0 else None,
+            worker_init_fn=worker_init_fn if workers > 0 else None,
         )
-        self._testing_data_loader = DataLoader(
-            dataset=test_set, 
-            num_workers=effective_threads,
-            batch_size=self.test_batch_size,
-            shuffle=False,
-            pin_memory=pin_mem,
-            persistent_workers=persistent,
-            prefetch_factor=prefetch if effective_threads > 0 else None,
-            worker_init_fn=worker_init_fn if effective_threads > 0 else None
-        )
-        self._validation_data_loader = DataLoader(
-            dataset=val_set, 
-            num_workers=effective_threads,
-            batch_size=self.test_batch_size,
-            shuffle=True,
-            pin_memory=pin_mem,
-            persistent_workers=persistent,
-            prefetch_factor=prefetch if effective_threads > 0 else None,
-            worker_init_fn=worker_init_fn if effective_threads > 0 else None
-        )
+
+    def reset_scheduler(self):
+        self._scheduler = None
         if self.scheduler_enabled:
-            # Ensure optimizer step count is set BEFORE creating scheduler to avoid warning
-            self._optimizer._step_count = 1
+            batches = len(self._training_data_loader)
+            accumulation = self.gradient_accumulation_steps
             self._scheduler = optim.lr_scheduler.OneCycleLR(
                 self._optimizer,
                 max_lr=self._lr,
-                steps_per_epoch=len(self._training_data_loader),
+                steps_per_epoch=(batches + accumulation - 1) // accumulation,
                 epochs=self.epochs_number,
                 anneal_strategy='cos',
                 final_div_factor=1e4
             )
-            # Also set the scheduler's internal counter to match
-            self._scheduler._step_count = 1
+
+    def apply_tuning(self, params):
+        self.learning_rate = params['lr']
+        self.weight_decay = params['weight_decay']
+        self.optimizer_type = params['optimizer']
+        self.dropout_rate = params['dropout_rate']
+        self.update_setting('dropout_rate', self.dropout_rate)
+        self.batch_size = params['batch_size']
+        self._model = self.create_training_model()
+        self._optimizer = self.create_optimizer(self._model)
+        self.reset_scheduler()
 
     def update_setting(self, key, value):
         self.dictionary[key] = value
@@ -235,6 +218,10 @@ class Settings:
 
     @batch_size.setter
     def batch_size(self, value):
+        if value != self._batch_size:
+            self._training_data_loader = self.create_data_loader(
+                self._training_data_loader.dataset, value, shuffle=True
+            )
         self._batch_size = value
         self.update_setting('batch_size', self._batch_size)
 
@@ -338,21 +325,23 @@ class Settings:
         name += f"_seed({self.seed})_batch_size({self._batch_size})"
         return name
 
-    def create_model(self):
+    def create_model(self, *, dropout_rate=None):
         """Create a new model instance with current settings."""
+        dropout_rate = self.dropout_rate if dropout_rate is None else dropout_rate
         if self.optimized:
             from model_ench import ObjectAwareESPCN as espcn
             model = espcn(
                 num_classes=self.num_classes,
                 upscale_factor=self.upscale_factor,
-                separable=self.separable
+                separable=self.separable,
+                dropout_rate=dropout_rate,
             )
         else:
             from model import ESPCN as espcn
             model = espcn(
                 upscale_factor=self.upscale_factor,
                 separable=self.separable,
-                dropout_rate=self.dropout_rate,
+                dropout_rate=dropout_rate,
                 use_bn=self.use_bn
             )
         

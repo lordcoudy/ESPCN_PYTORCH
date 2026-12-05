@@ -20,7 +20,7 @@ model_path: ./models/
 momentum: 0.9444533942913925
 mps: true
 num_classes: 5
-optimized: true
+optimized: false
 optimizer: adam
 output_path: ./results/
 persistent_workers: false

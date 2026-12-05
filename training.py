@@ -64,8 +64,7 @@ def train_model(settings):
     """Main training loop with validation and checkpointing."""
     import copy
 
-    from utils import (backPropagate, calculateLoss, checkpoint, export_model,
-                       get_params, prune_model)
+    from utils import checkpoint, export_model, get_params, prune_model, train_step
     
     settings.model.train()
     best_psnr = -float('inf')  # Start with -inf so first epoch always improves
@@ -77,8 +76,6 @@ def train_model(settings):
     has_reached_target = False  # Track if we've ever reached target PSNR
     prev_train_loss = float('inf')
     prev_val_loss = float('inf')
-    accumulation_steps = settings.gradient_accumulation_steps
-    is_accumulating = accumulation_steps > 1
     
     # Progress bar setup
     total_iterations = settings.epochs_number * (
@@ -109,11 +106,6 @@ def train_model(settings):
         )
     
     with profiler_context as prof:
-        # Create CUDA stream for async operations if available
-        stream = None
-        if settings.device.type == 'cuda':
-            stream = torch.cuda.Stream()
-        
         for epoch in range(settings.epochs_number):
             epoch_loss = 0.0
             epoch_val_loss = 0.0
@@ -134,31 +126,18 @@ def train_model(settings):
                     bar.bar_prefix = f'Training epoch {epoch + 1} [{iteration}/{num_train_batches}]: '
                     bar.next()
                 
-                # Gradient accumulation: only zero grads on first step
-                should_step = not is_accumulating or iteration % accumulation_steps == 0
-                
-                if not is_accumulating or iteration % accumulation_steps == 1:
-                    settings.optimizer.zero_grad(set_to_none=True)
-                
-                # Forward pass and optimization
-                if stream is not None:
-                    with torch.cuda.stream(stream):
-                        loss = calculateLoss(settings, data, target, settings.model)
-                else:
-                    loss = calculateLoss(settings, data, target, settings.model)
-                
-                epoch_loss += loss.item()
-                backPropagate(settings, loss, settings.optimizer, should_step=should_step)
-                
-                # OneCycleLR must be stepped after each batch (but only when optimizer steps)
-                if should_step and settings.scheduler_enabled:
+                loss, stepped = train_step(
+                    settings, data, target, settings.model, settings.optimizer, iteration, num_train_batches
+                )
+                epoch_loss += loss
+                if stepped and settings.scheduler_enabled:
                     settings.scheduler.step()
                 
                 # Profile only first few iterations
                 if settings.profiler and prof is not None:
                     prof.step()
                 
-                logger.debug(f"Epoch[{epoch+1}]({iteration}/{num_train_batches}): Loss: {loss.item():.6f}")
+                logger.debug(f"Epoch[{epoch+1}]({iteration}/{num_train_batches}): Loss: {loss:.6f}")
             
             # Log profiler results once after first epoch
             if settings.profiler and prof is not None and epoch == 0:
