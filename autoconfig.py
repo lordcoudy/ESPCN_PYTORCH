@@ -5,6 +5,7 @@ This module detects hardware capabilities (CPU, RAM, GPU) and automatically
 configures optimal training settings for best performance.
 """
 
+import argparse
 import multiprocessing
 import platform
 import sys
@@ -15,12 +16,6 @@ import torch
 import yaml
 
 from custom_logger import get_logger
-
-try:
-    from yaml import CDumper as Dumper
-    from yaml import CLoader as Loader
-except ImportError:
-    from yaml import Dumper, Loader
 
 logger = get_logger('autoconfig')
 
@@ -137,150 +132,60 @@ class AutoConfig:
             return min(8, cores - 2)  # Cap at 8 to avoid diminishing returns
     
     def get_optimal_batch_size(self) -> Tuple[int, int]:
-        """Calculate optimal batch sizes for training and testing.
-        
-        Returns:
-            Tuple of (train_batch_size, test_batch_size)
-        """
-        # Estimate memory requirements based on upscale factor
-        # 2x: ~200MB per batch of 16
-        # 3x: ~350MB per batch of 16
-        # 4x: ~500MB per batch of 16
-        memory_per_sample_mb = {
-            2: 12.5,
-            3: 22,
-            4: 31,
-            8: 125
-        }.get(self.upscale_factor, 50)
-        
+        """Choose train and test batch sizes from the available memory."""
         if self.specs.has_cuda:
-            # CUDA: Base on VRAM
-            available_memory_gb = self.specs.cuda_memory_gb * 0.7  # 70% safety margin
-            if available_memory_gb >= 8:
-                train_batch = 32
-                test_batch = 16
-            elif available_memory_gb >= 4:
-                train_batch = 16
-                test_batch = 8
-            elif available_memory_gb >= 2:
-                train_batch = 8
-                test_batch = 4
-            else:
-                train_batch = 4
-                test_batch = 2
-        
+            budget_gb = self.specs.cuda_memory_gb * 0.7
+            thresholds = ((8, 32), (4, 16), (2, 8))
+            train_batch = 4
         elif self.specs.has_mps:
-            # MPS: Base on system RAM (shared memory architecture)
-            available_memory_gb = self.specs.ram_gb * 0.4  # 40% for model+data
-            if available_memory_gb >= 8:
-                train_batch = 16
-                test_batch = 8
-            elif available_memory_gb >= 4:
-                train_batch = 8
-                test_batch = 4
-            else:
-                train_batch = 4
-                test_batch = 2
-        
+            budget_gb = self.specs.ram_gb * 0.4
+            thresholds = ((8, 16), (4, 8))
+            train_batch = 4
         else:
-            # CPU: Conservative batch sizes
-            available_memory_gb = self.specs.ram_gb * 0.5
-            if available_memory_gb >= 8:
-                train_batch = 8
-                test_batch = 4
-            elif available_memory_gb >= 4:
-                train_batch = 4
-                test_batch = 2
-            else:
-                train_batch = 2
-                test_batch = 1
-        
-        # Adjust based on upscale factor (higher factors need more memory)
+            budget_gb = self.specs.ram_gb * 0.5
+            thresholds = ((8, 8), (4, 4))
+            train_batch = 2
+
+        for minimum_gb, batch_size in thresholds:
+            if budget_gb >= minimum_gb:
+                train_batch = batch_size
+                break
+
         if self.upscale_factor >= 4:
             train_batch = max(1, train_batch // 2)
-            test_batch = max(1, test_batch // 2)
-        
-        return train_batch, test_batch
-    
+        return train_batch, max(1, train_batch // 2)
+
     def get_device_settings(self) -> Dict:
         """Get device-specific settings (CUDA/MPS/CPU)."""
-        settings = {
-            'cuda': False,
-            'mps': False,
-            'mixed_precision': False,
-            'channels_last': False,
-            'compile_model': False,
-            'compile_mode': 'default',
-            'use_fused_optimizer': False,
-            'persistent_workers': False,
-            'cache_dataset': False
+        cuda = self.specs.recommended_device == "cuda"
+        mps = self.specs.recommended_device == "mps"
+        compile_model = cuda and hasattr(torch, 'compile')
+        compile_mode = 'default'
+        if compile_model and self.tier == self.TIER_ULTRA:
+            compile_mode = 'max-autotune'
+
+        return {
+            'cuda': cuda,
+            'mps': mps,
+            'mixed_precision': cuda,
+            'channels_last': cuda or mps,
+            'compile_model': compile_model,
+            'compile_mode': compile_mode,
+            'use_fused_optimizer': cuda,
+            'persistent_workers': cuda or (not mps and self.specs.physical_cores > 4),
+            'cache_dataset': self.specs.ram_gb >= (12 if mps else 16),
         }
-        
-        if self.specs.recommended_device == "cuda":
-            settings['cuda'] = True
-            settings['mixed_precision'] = True  # FP16 on CUDA
-            settings['channels_last'] = True
-            
-            # torch.compile on CUDA 11.7+ / PyTorch 2.0+
-            if hasattr(torch, 'compile'):
-                settings['compile_model'] = True
-                # Ultra tier can use max-autotune for best performance
-                if self.tier == self.TIER_ULTRA:
-                    settings['compile_mode'] = 'max-autotune'
-                else:
-                    settings['compile_mode'] = 'default'
-            
-            # Fused optimizers on CUDA
-            settings['use_fused_optimizer'] = True
-            settings['persistent_workers'] = True
-            
-            # Cache dataset if lots of RAM
-            if self.specs.ram_gb >= 16:
-                settings['cache_dataset'] = True
-        
-        elif self.specs.recommended_device == "mps":
-            settings['mps'] = True
-            settings['channels_last'] = True  # Apple Silicon benefits from this
-            # MPS doesn't support FP16 GradScaler, but other optimizations help
-            settings['mixed_precision'] = False
-            settings['compile_model'] = False  # torch.compile not stable on MPS yet
-            settings['persistent_workers'] = False  # 0 workers on MPS
-            
-            # Cache dataset if sufficient RAM
-            if self.specs.ram_gb >= 12:
-                settings['cache_dataset'] = True
-        
-        else:  # CPU
-            settings['channels_last'] = False
-            settings['compile_model'] = False
-            settings['persistent_workers'] = self.specs.physical_cores > 4
-            
-            # Only cache on CPU if lots of RAM available
-            if self.specs.ram_gb >= 16:
-                settings['cache_dataset'] = True
-        
-        return settings
-    
+
     def get_training_settings(self) -> Dict:
         """Get optimized training settings."""
         train_batch, test_batch = self.get_optimal_batch_size()
-        
-        settings = {
+        return {
             'batch_size': train_batch,
             'test_batch_size': test_batch,
             'threads': self.get_optimal_threads(),
-            'gradient_accumulation_steps': 1,
+            'gradient_accumulation_steps': 2 if self.tier == self.TIER_LOW else 1,
         }
-        
-        # Use gradient accumulation on low-tier hardware to simulate larger batches
-        if self.tier == self.TIER_LOW:
-            settings['gradient_accumulation_steps'] = 2
-        elif self.tier == self.TIER_ULTRA:
-            # Ultra tier can handle larger effective batch sizes
-            settings['gradient_accumulation_steps'] = 1
-        
-        return settings
-    
+
     def get_optimizer_settings(self) -> Dict:
         """Get optimized optimizer settings based on hardware."""
         settings = {
@@ -297,41 +202,29 @@ class AutoConfig:
         
         return settings
     
+    def _apply_recommendations(self, config: Dict) -> Dict:
+        config.update(self.get_device_settings())
+        config.update(self.get_training_settings())
+        if not config.get('tuning', False):
+            config.update(self.get_optimizer_settings())
+        return config
+
     def generate_config(self, base_config_path: str = "settings.yaml") -> Dict:
-        """Generate complete optimized configuration.
-        
-        Args:
-            base_config_path: Path to existing settings.yaml to use as base
-        
-        Returns:
-            Dictionary with optimized settings
-        """
-        # Load existing config
+        """Generate optimized settings using the existing configuration as a base."""
         try:
             with open(base_config_path, 'r') as f:
-                config = yaml.load(f, Loader=Loader)
+                config = yaml.safe_load(f)
         except FileNotFoundError:
             logger.warning(f"Base config not found: {base_config_path}, using defaults")
             config = {}
-        
-        # Apply device settings
-        config.update(self.get_device_settings())
-        
-        # Apply training settings
-        config.update(self.get_training_settings())
-        
-        # Apply optimizer settings (only if not tuning)
-        if not config.get('tuning', False):
-            config.update(self.get_optimizer_settings())
-        
-        return config
-    
+        return self._apply_recommendations(config)
+
     def save_config(self, output_path: str = "settings_auto.yaml"):
         """Generate and save optimized configuration to YAML file."""
         config = self.generate_config()
         
         with open(output_path, 'w') as f:
-            yaml.dump(config, f, Dumper=Dumper, default_flow_style=False, sort_keys=False)
+            yaml.safe_dump(config, f, default_flow_style=False, sort_keys=False)
         
         logger.info(f"Auto-configured settings saved to: {output_path}")
         return config
@@ -351,32 +244,11 @@ class AutoConfig:
             shutil.copy(settings_path, backup_path)
             logger.info(f"Backup created: {backup_path}")
         
-        # Load current settings
         with open(settings_path, 'r') as f:
-            current_config = yaml.load(f, Loader=Loader)
-        
-        # Generate optimizations
-        optimized = self.generate_config(settings_path)
-        
-        # Merge (preserve user settings for non-hardware-related options)
-        preserve_keys = [
-            'input_path', 'output_path', 'model_path', 'upscale_factor',
-            'mode', 'epochs_number', 'epoch', 'checkpoint_frequency',
-            'preload', 'preload_path', 'seed', 'show_progress_bar',
-            'show_profiler', 'show_result', 'verbose_logging', 'cycles',
-            'tuning', 'trials', 'early_stopping', 'early_stopping_patience',
-            'psnr_delta', 'stuck_level', 'target_min_psnr',
-            'separable', 'dropout_rate', 'use_bn', 'optimized', 'num_classes',
-            'pruning', 'prune_amount'
-        ]
-        
-        for key in preserve_keys:
-            if key in current_config:
-                optimized[key] = current_config[key]
-        
-        # Save optimized settings
+            optimized = self._apply_recommendations(yaml.safe_load(f))
+
         with open(settings_path, 'w') as f:
-            yaml.dump(optimized, f, Dumper=Dumper, default_flow_style=False, sort_keys=False)
+            yaml.safe_dump(optimized, f, default_flow_style=False, sort_keys=False)
         
         logger.info(f"Auto-configured settings applied to: {settings_path}")
         return optimized
@@ -433,7 +305,7 @@ def detect_and_configure(
     if upscale_factor is None:
         try:
             with open("settings.yaml", 'r') as f:
-                current_config = yaml.load(f, Loader=Loader)
+                current_config = yaml.safe_load(f)
                 upscale_factor = current_config.get('upscale_factor', 2)
         except FileNotFoundError:
             upscale_factor = 2
@@ -454,9 +326,7 @@ def detect_and_configure(
         return autoconfig.generate_config()
 
 
-if __name__ == "__main__":
-    import argparse
-    
+def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Auto-configure ESPCN settings based on hardware specs"
     )
@@ -466,12 +336,12 @@ if __name__ == "__main__":
         help='Apply autoconfiguration to settings.yaml'
     )
     parser.add_argument(
-        '--save-to',
-        type=str,
-        help='Save configuration to specified file'
+        '--save-to', '--save',
+        metavar='FILE',
+        help='Save configuration to FILE'
     )
     parser.add_argument(
-        '--upscale-factor',
+        '--upscale-factor', '--upscale',
         type=int,
         choices=[2, 3, 4, 8],
         help='Upscale factor to optimize for'
@@ -482,8 +352,11 @@ if __name__ == "__main__":
         help='Suppress output'
     )
     
-    args = parser.parse_args()
-    
+    return parser
+
+
+if __name__ == "__main__":
+    args = build_argument_parser().parse_args()
     detect_and_configure(
         apply=args.apply,
         save_to=args.save_to,

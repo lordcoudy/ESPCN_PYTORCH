@@ -3,13 +3,17 @@
 import os
 import random
 import zipfile
-from os.path import exists, join
+from os.path import join
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from stat import S_ISLNK
+from tempfile import TemporaryDirectory
 from typing import Callable, Optional, Tuple
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 import torch
 import torch.utils.data as data
 from PIL import Image
-from six.moves import urllib
 from torchvision.transforms import InterpolationMode, ToTensor
 from torchvision.transforms import functional as F
 
@@ -104,28 +108,68 @@ def download_bsd500(dest: str = "dataset") -> str:
     Returns:
         Path to extracted images directory
     """
-    output_image_dir = join(dest, "BSDS500/images")
-    if not exists(output_image_dir) or len(os.listdir(output_image_dir)) == 0:
-        os.makedirs(dest, exist_ok=True)
-        url = "https://www.kaggle.com/api/v1/datasets/download/balraj98/berkeley-segmentation-dataset-500-bsds500"
-        file_path = join(dest, "berkeley-segmentation-dataset-500-bsds500.zip")
-        from custom_logger import get_logger
-        logger = get_logger('data')
-        logger.info(f"Downloading dataset: {url}")
-        urllib.request.urlretrieve(url, file_path)
-        if not zipfile.is_zipfile(file_path):
-            logger.error("Zipfile doesn't appear to be a zip file")
-        logger.info(f"Extracting dataset: {file_path}")
-        dir_dest = join(dest, "BSDS500")
-        if not exists(dir_dest):
-            os.makedirs(dir_dest, exist_ok=True)
-        with zipfile.ZipFile(file_path, mode='r') as zip_ref:
-            zip_ref.extractall(path=dir_dest)
-            if not exists(output_image_dir):
-                logger.error("Dataset extraction failed")
-        os.remove(file_path)  # Cleanup
+    dataset = Path(dest) / 'BSDS500'
+    images = dataset / 'images'
+    if images.is_dir() and any(images.iterdir()):
+        return str(images)
+    if any(path.is_symlink() or path.is_junction() for path in (dataset, images)):
+        raise ValueError("The dataset destination must be a local directory")
 
-    return output_image_dir
+    dataset.parent.mkdir(parents=True, exist_ok=True)
+    url = "https://www.kaggle.com/api/v1/datasets/download/balraj98/berkeley-segmentation-dataset-500-bsds500"
+    size_limit = 256 * 1024 * 1024
+    from custom_logger import get_logger
+    logger = get_logger('data')
+    logger.info(f"Downloading dataset: {url}")
+
+    with TemporaryDirectory(dir=dataset.parent) as directory:
+        temporary = Path(directory)
+        archive = temporary / 'dataset.zip'
+        with urlopen(url, timeout=30) as response, archive.open('wb') as output:
+            if urlsplit(response.geturl()).scheme != 'https':
+                raise ValueError("Dataset downloads require HTTPS")
+            downloaded = 0
+            for chunk in iter(lambda: response.read(1024 * 1024), b''):
+                downloaded += len(chunk)
+                if downloaded > size_limit:
+                    raise ValueError("Dataset download exceeds its size limit")
+                output.write(chunk)
+
+        staged = temporary / 'BSDS500'
+        with zipfile.ZipFile(archive) as zip_ref:
+            members = zip_ref.infolist()
+            if len(members) > 4096 or sum(member.file_size for member in members) > size_limit:
+                raise ValueError("Dataset archive exceeds its extraction limits")
+            for member in members:
+                name = member.orig_filename
+                path = PurePosixPath(name)
+                if (
+                    not path.parts
+                    or path.is_absolute()
+                    or '..' in path.parts
+                    or '\\' in name
+                    or '\x00' in name
+                    or PureWindowsPath(name).drive
+                    or S_ISLNK(member.external_attr >> 16)
+                ):
+                    raise ValueError("Dataset archive contains an invalid entry")
+            zip_ref.extractall(staged, members)
+
+        staged_images = staged / 'images'
+        if not all((staged_images / split).is_dir() for split in ('train', 'val', 'test')):
+            raise ValueError("Dataset archive is missing the expected image splits")
+        if images.is_dir() and any(images.iterdir()):
+            return str(images)
+        if any(path.is_symlink() or path.is_junction() for path in (dataset, images)):
+            raise ValueError("The dataset destination must be a local directory")
+        if dataset.exists():
+            if images.exists():
+                images.rmdir()
+            staged_images.rename(images)
+        else:
+            staged.rename(dataset)
+
+    return str(images)
 
 
 def calculate_valid_crop_size(img_size: int, upscale_factor: int) -> int:

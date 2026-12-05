@@ -171,8 +171,8 @@ def backPropagate(
         should_step: Whether to step optimizer (False for gradient accumulation)
     """
     # Scale loss by accumulation steps for proper gradient averaging
-    if hasattr(settings, '_gradient_accumulation_steps') and settings._gradient_accumulation_steps > 1:
-        loss = loss / settings._gradient_accumulation_steps
+    if settings.gradient_accumulation_steps > 1:
+        loss = loss / settings.gradient_accumulation_steps
     
     if settings.scaler is not None and settings.scaler.is_enabled():
         settings.scaler.scale(loss).backward()
@@ -230,6 +230,24 @@ def checkpoint(settings, model: torch.nn.Module, epoch: int) -> str:
     torch.save(model.state_dict(), model_path)
     logger.debug(f"Checkpoint saved to {model_path}")
     return model_path
+
+
+def load_checkpoint_weights(model: torch.nn.Module, path: str) -> None:
+    """Load tensor weights into a model constructed from local settings."""
+    weights = torch.load(path, map_location='cpu', weights_only=True)
+    if isinstance(weights, dict) and 'state_dict' in weights:
+        weights = weights['state_dict']
+    if not isinstance(weights, dict) or not all(isinstance(key, str) for key in weights):
+        raise ValueError("Expected a checkpoint containing a model state dictionary")
+    if weights and all(key.startswith('_orig_mod.') for key in weights):
+        torch.nn.modules.utils.consume_prefix_in_state_dict_if_present(weights, '_orig_mod.')
+    for name, module in model.named_modules():
+        if not isinstance(module, torch.nn.Conv2d) or prune.is_pruned(module):
+            continue
+        prefix = f'{name}.' if name else ''
+        if f'{prefix}weight_orig' in weights and f'{prefix}weight_mask' in weights:
+            prune.identity(module, 'weight')
+    model.load_state_dict(weights)
 
 @measure_time
 def export_model(settings, model: torch.nn.Module, epoch: int) -> str:

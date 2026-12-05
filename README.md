@@ -29,7 +29,7 @@ For training it uses the BSDS500 dataset.
 
 3. Create a virtual environment and install dependencies:
     ```bash
-    poetry install
+    poetry install --no-root
     ```
 
 ## Usage
@@ -142,7 +142,7 @@ separable: true # Enable separable Conv2d
 scheduler: false # Enable learning rate scheduler
 pruning: true # Enable pruning
 prune_amount: 0.1
-preload: false # Preload model
+preload: false # Preload a model weight checkpoint
 preload_path: "/path/to/pretrained.pth"
 # Miscellaneous
 seed: 123

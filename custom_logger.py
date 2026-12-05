@@ -20,12 +20,9 @@ def set_verbose_logging(verbose: bool) -> None:
 def _get_log_dir():
     """Get log directory, with fallback to avoid circular import during Settings init."""
     try:
-        # Check if Settings instance already exists (avoid creating during init)
-        from settings import Settings
-        if Settings in Settings._instances:
-            # Settings already initialized, safe to use model_dir_i
-            from settings import model_dir_i
-            return os.path.join(model_dir_i(), 'logs')
+        from settings import instance
+        if instance.cache_info().currsize:
+            return os.path.join(instance().model_dir, 'logs')
     except (RecursionError, RuntimeError, KeyError):
         pass
     

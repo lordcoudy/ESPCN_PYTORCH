@@ -7,7 +7,6 @@ from typing import Optional, Tuple
 import progress.bar
 import torch
 import torch.profiler
-from colorama import Fore
 from torch.profiler import ProfilerActivity
 
 from custom_logger import get_logger
@@ -78,6 +77,8 @@ def train_model(settings):
     has_reached_target = False  # Track if we've ever reached target PSNR
     prev_train_loss = float('inf')
     prev_val_loss = float('inf')
+    accumulation_steps = settings.gradient_accumulation_steps
+    is_accumulating = accumulation_steps > 1
     
     # Progress bar setup
     total_iterations = settings.epochs_number * (
@@ -134,10 +135,9 @@ def train_model(settings):
                     bar.next()
                 
                 # Gradient accumulation: only zero grads on first step
-                is_accumulating = hasattr(settings, '_gradient_accumulation_steps') and settings._gradient_accumulation_steps > 1
-                should_step = not is_accumulating or (iteration % settings._gradient_accumulation_steps == 0)
+                should_step = not is_accumulating or iteration % accumulation_steps == 0
                 
-                if not is_accumulating or iteration % settings._gradient_accumulation_steps == 1:
+                if not is_accumulating or iteration % accumulation_steps == 1:
                     settings.optimizer.zero_grad(set_to_none=True)
                 
                 # Forward pass and optimization

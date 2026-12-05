@@ -16,8 +16,10 @@ import threading
 import time
 import warnings
 from datetime import datetime
-from functools import wraps
-from pathlib import Path
+from ipaddress import ip_address
+from pathlib import Path, PurePosixPath
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
 # Suppress multiprocessing semaphore warnings on macOS
 warnings.filterwarnings('ignore', category=UserWarning, module='multiprocessing.resource_tracker')
@@ -31,21 +33,22 @@ if multiprocessing.get_start_method(allow_none=True) != 'spawn':
 
 import psutil
 import yaml
-from flask import (Flask, Response, jsonify, render_template, request,
+from flask import (Flask, Response, abort, jsonify, render_template, request,
                    send_from_directory)
-from flask_cors import CORS
+from werkzeug.exceptions import HTTPException
 
 # Initialize Flask app
 app = Flask(__name__, 
             template_folder='web/templates',
             static_folder='web/static')
-CORS(app)
+app.config['MAX_CONTENT_LENGTH'] = 1024 * 1024
 
 # Configuration
 SETTINGS_FILE = 'settings.yaml'
 MODELS_DIR = 'models'
 RESULTS_DIR = 'results'
 LOGS_DIR = 'logs'
+IMAGE_TYPES = {'.png', '.jpg', '.jpeg'}
 
 # Global state for training
 training_state = {
@@ -68,15 +71,93 @@ training_state = {
 }
 
 log_queue = queue.Queue(maxsize=1000)
+training_lock = threading.Lock()
 
 
-def _safe_relative_path(base: Path, target: Path) -> Path:
-    """Ensure target stays within base directory."""
-    resolved_base = base.resolve()
-    resolved_target = target.resolve()
-    if resolved_base not in resolved_target.parents and resolved_base != resolved_target:
-        raise ValueError("Invalid path outside allowed directory")
-    return resolved_target
+def is_loopback(host):
+    if host == 'localhost':
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@app.before_request
+def require_local_dashboard():
+    try:
+        host = urlsplit(request.host_url).hostname
+    except ValueError:
+        abort(400, "Invalid request host")
+    if not is_loopback(request.remote_addr) or not is_loopback(host):
+        abort(403, "The dashboard is available on localhost")
+    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        origin = request.headers.get('Origin')
+        if origin is not None and origin != request.host_url.rstrip('/'):
+            abort(403, "Use the dashboard's own origin")
+        if not request.is_json:
+            abort(415, "Send settings and actions as JSON")
+
+
+@app.after_request
+def set_security_headers(response):
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'self'; "
+        "script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.3.2/js-yaml.min.js; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
+        "font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; "
+        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    )
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if request.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.errorhandler(HTTPException)
+def handle_http_error(error):
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'message': error.description}), error.code
+    return error
+
+
+def json_object():
+    payload = request.get_json()
+    if not isinstance(payload, dict):
+        abort(400, "Expected a JSON object")
+    return payload
+
+
+def managed_child(root, name):
+    """Return one direct, non-symlink child of a managed directory."""
+    if (
+        not isinstance(name, str)
+        or name in ('', '.', '..')
+        or any(character in name for character in ('/', '\\', '\x00'))
+        or Path(name).drive
+    ):
+        raise ValueError("Invalid artifact name")
+    base = Path(root).resolve()
+    child = base / name
+    if linked_path(child) or child.resolve().parent != base:
+        raise ValueError("Invalid artifact path")
+    return child
+
+
+def linked_path(path):
+    return path.is_symlink() or path.is_junction()
+
+
+def real_directory(path):
+    return not linked_path(path) and path.is_dir()
+
+
+def real_file(path):
+    return not linked_path(path) and path.is_file()
+
+
+def weight_file(path):
+    return path.suffix.lower() == '.pth' and '_TRACED_' not in path.name and real_file(path)
 
 
 def _current_elapsed_time() -> float:
@@ -94,18 +175,27 @@ def load_settings():
     try:
         with open(SETTINGS_FILE, 'r') as f:
             return yaml.safe_load(f)
-    except Exception as e:
-        return {'error': str(e)}
+    except (OSError, yaml.YAMLError):
+        app.logger.exception("Failed to load settings")
+        return {'error': 'Failed to load settings'}
 
 
 def save_settings(settings):
     """Save settings to YAML file."""
+    temporary = None
     try:
-        with open(SETTINGS_FILE, 'w') as f:
-            yaml.dump(settings, f, default_flow_style=False, sort_keys=False)
+        target = Path(SETTINGS_FILE).resolve()
+        with NamedTemporaryFile(mode='w', dir=target.parent, encoding='utf-8', delete=False) as stream:
+            temporary = Path(stream.name)
+            yaml.safe_dump(settings, stream, default_flow_style=False, sort_keys=False)
+        temporary.replace(target)
         return True
-    except Exception as e:
+    except (OSError, yaml.YAMLError):
+        app.logger.exception("Failed to save settings")
         return False
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def get_system_stats():
@@ -198,97 +288,102 @@ def get_gpu_stats():
     return gpu_info
 
 
+def artifact_directories(root):
+    directory = Path(root)
+    if directory.is_dir():
+        yield from (child for child in directory.iterdir() if real_directory(child))
+
+
+def artifact_details(path):
+    stat = path.stat()
+    return {
+        'name': path.name,
+        'path': path.as_posix(),
+        'size': stat.st_size,
+        'modified': datetime.fromtimestamp(stat.st_mtime).isoformat(),
+    }
+
+
 def get_available_models():
-    """List all available trained models with only the latest checkpoint."""
+    """List model directories and their latest weight checkpoint."""
     models = []
-    models_path = Path(MODELS_DIR)
-    
-    if models_path.exists():
-        for model_dir in models_path.iterdir():
-            if model_dir.is_dir():
-                checkpoints = list(model_dir.glob('*.pth'))
-                # Get only the latest checkpoint (most recently modified)
-                latest_checkpoint = None
-                if checkpoints:
-                    latest_checkpoint = max(checkpoints, key=lambda x: x.stat().st_mtime)
-                
-                model_info = {
-                    'name': model_dir.name,
-                    'path': str(model_dir),
-                    'checkpoints': [
-                        {
-                            'name': latest_checkpoint.name,
-                            'path': str(latest_checkpoint),
-                            'size': latest_checkpoint.stat().st_size,
-                            'modified': datetime.fromtimestamp(latest_checkpoint.stat().st_mtime).isoformat()
-                        }
-                    ] if latest_checkpoint else [],
-                    'has_logs': (model_dir / 'logs').exists(),
-                    'has_times': (model_dir / 'times').exists()
-                }
-                models.append(model_info)
-    
-    return sorted(models, key=lambda x: x['name'], reverse=True)
+    for directory in artifact_directories(MODELS_DIR):
+        latest = max(
+            (path for path in directory.iterdir() if weight_file(path)),
+            key=lambda path: path.stat().st_mtime,
+            default=None,
+        )
+        models.append({
+            'name': directory.name,
+            'path': directory.as_posix(),
+            'checkpoints': [artifact_details(latest)] if latest is not None else [],
+            'has_logs': real_directory(directory / 'logs'),
+            'has_times': real_directory(directory / 'times'),
+        })
+    return sorted(models, key=lambda model: model['name'], reverse=True)
 
 
 def get_results():
-    """List all result images."""
+    """List the result images a client can retrieve."""
     results = []
-    results_path = Path(RESULTS_DIR)
-    
-    if results_path.exists():
-        for result_dir in results_path.iterdir():
-            if result_dir.is_dir():
-                images = list(result_dir.glob('*.png')) + list(result_dir.glob('*.jpg'))
-                result_info = {
-                    'name': result_dir.name,
-                    'path': str(result_dir),
-                    'images': [
-                        {
-                            'name': img.name,
-                            'path': str(img),
-                            'size': img.stat().st_size,
-                            'modified': datetime.fromtimestamp(img.stat().st_mtime).isoformat()
-                        }
-                        for img in sorted(images, key=lambda x: x.name)
-                    ]
-                }
-                results.append(result_info)
-    
-    return sorted(results, key=lambda x: x['name'], reverse=True)
+    for directory in artifact_directories(RESULTS_DIR):
+        images = [
+            artifact_details(path)
+            for path in sorted(directory.iterdir())
+            if path.suffix.lower() in IMAGE_TYPES and real_file(path)
+        ]
+        results.append({'name': directory.name, 'path': directory.as_posix(), 'images': images})
+    return sorted(results, key=lambda result: result['name'], reverse=True)
 
 
-def run_training_process(mode='train'):
+def start_training_process(mode, overrides, *, message=None, busy_message='Another process is running'):
+    """Save settings and reserve the worker before starting its thread."""
+    with training_lock:
+        if training_state['is_running']:
+            return jsonify({'success': False, 'message': busy_message}), 400
+
+        settings = load_settings()
+        if not isinstance(settings, dict) or settings.keys() == {'error'}:
+            return jsonify({'success': False, 'message': 'Failed to load settings'}), 500
+
+        settings.update(overrides)
+        settings['mode'] = 'train' if mode in ('train', 'tune') else mode
+        if not save_settings(settings):
+            return jsonify({'success': False, 'message': 'Failed to save settings'}), 500
+
+        effective_mode = settings['mode']
+        if effective_mode == 'train' and settings.get('tuning'):
+            effective_mode = 'tune'
+        thread = threading.Thread(target=run_training_process, args=(effective_mode, settings), daemon=True)
+        training_state['is_running'] = True
+        try:
+            thread.start()
+        except RuntimeError as error:
+            training_state['is_running'] = False
+            return jsonify({'success': False, 'message': str(error)}), 500
+
+        return jsonify({'success': True, 'message': message or f'{effective_mode.capitalize()} started'})
+
+
+def run_training_process(mode, settings):
     """Run training/demo in a subprocess and capture output."""
-    global training_state
-    
-    training_state['is_running'] = True
     training_state['elapsed'] = 0.0
     training_state['start_time'] = time.time()
+    training_state['mode'] = mode
     training_state['progress']['current_epoch'] = 0
     training_state['progress']['psnr'] = 0
     training_state['progress']['best_psnr'] = 0
     training_state['progress']['current_loss'] = 0
+    training_state['progress']['message'] = 'Starting tuning...' if mode == 'tune' else f'Starting {mode}...'
     training_state['logs'] = []
 
     try:
-        # Set mode in settings and get epochs for progress display
-        settings = load_settings()
-        tuning_enabled = settings.get('tuning', False)
         trials = settings.get('trials', 0)
-        # Always save mode as 'train' when launching tuning so main.py runs both stages
-        mode_to_save = 'train' if mode in ('train', 'tune') else mode
-        settings['mode'] = mode_to_save
-        save_settings(settings)
-
-        effective_label = 'tune' if tuning_enabled and mode_to_save == 'train' else mode_to_save
-        training_state['mode'] = effective_label
-        training_state['progress']['message'] = 'Starting tuning...' if effective_label == 'tune' else f'Starting {mode_to_save}...'
 
         # Initialize total_epochs for UI progress bar
-        if effective_label == 'tune' and trials:
+        if mode == 'tune' and trials:
             training_state['progress']['total_epochs'] = trials
-        elif effective_label == 'demo':
+        elif mode == 'demo':
             def count_demo_items(cfg):
                 input_path = cfg.get('input_path') or ''
                 cycles = cfg.get('cycles', 1)
@@ -305,7 +400,7 @@ def run_training_process(mode='train'):
         # Run the main script with unbuffered output
         env = os.environ.copy()
         env['PYTHONUNBUFFERED'] = '1'
-        process = subprocess.Popen(
+        with subprocess.Popen(
             [sys.executable, '-u', 'main.py'],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -313,32 +408,23 @@ def run_training_process(mode='train'):
             bufsize=1,
             cwd=os.getcwd(),
             env=env
-        )
-        training_state['process'] = process
-        
-        # Log that training has started
-        training_state['logs'].append({
-            'timestamp': datetime.now().isoformat(),
-            'message': f'Process started (PID: {process.pid})'
-        })
-        
-        # Read output in real-time
-        for line in iter(process.stdout.readline, ''):
-            if line:
-                log_entry = {
+        ) as process:
+            training_state['process'] = process
+            training_state['logs'].append({
+                'timestamp': datetime.now().isoformat(),
+                'message': f'Process started (PID: {process.pid})'
+            })
+
+            for line in process.stdout:
+                training_state['logs'].append({
                     'timestamp': datetime.now().isoformat(),
                     'message': line.strip()
-                }
-                training_state['logs'].append(log_entry)
-                
-                # Parse progress from log output
+                })
                 parse_training_log(line)
-                
+
                 # Keep only last 500 log entries
                 if len(training_state['logs']) > 500:
                     training_state['logs'] = training_state['logs'][-500:]
-        
-        process.wait()
         
     except Exception as e:
         training_state['logs'].append({
@@ -346,12 +432,17 @@ def run_training_process(mode='train'):
             'message': f'Error: {str(e)}'
         })
     finally:
-        training_state['is_running'] = False
-        # Freeze elapsed time when process ends
-        training_state['elapsed'] = _current_elapsed_time()
-        training_state['start_time'] = None
-        training_state['process'] = None
-        training_state['progress']['message'] = 'Completed' if training_state.get('mode') != 'tune' else 'Tuning completed'
+        with training_lock:
+            if training_state['start_time'] is None:
+                training_state['progress']['message'] = 'Stopped by user'
+            else:
+                training_state['elapsed'] = _current_elapsed_time()
+                training_state['progress']['message'] = (
+                    'Tuning completed' if training_state['mode'] == 'tune' else 'Completed'
+                )
+            training_state['is_running'] = False
+            training_state['start_time'] = None
+            training_state['process'] = None
 
 
 def parse_training_log(line):
@@ -445,30 +536,31 @@ def index():
 @app.route('/api/settings', methods=['GET'])
 def api_get_settings():
     """Get current settings."""
-    return jsonify(load_settings())
+    settings = load_settings()
+    if not isinstance(settings, dict) or settings.keys() == {'error'}:
+        abort(500, "Failed to load settings")
+    return jsonify(settings)
 
 
 @app.route('/api/settings', methods=['POST'])
 def api_save_settings():
     """Save settings."""
-    try:
-        new_settings = request.json
-        if save_settings(new_settings):
-            return jsonify({'success': True, 'message': 'Settings saved successfully'})
-        return jsonify({'success': False, 'message': 'Failed to save settings'}), 500
-    except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+    new_settings = json_object()
+    if not save_settings(new_settings):
+        abort(500, "Failed to save settings")
+    return jsonify({'success': True, 'message': 'Settings saved successfully'})
 
 
 @app.route('/api/settings/reset', methods=['POST'])
 def api_reset_settings():
-    """Reset settings singleton for hot-reload."""
+    """Clear cached settings for hot-reload."""
     try:
         from settings import Settings
         Settings.reset()
         return jsonify({'success': True, 'message': 'Settings reset successfully'})
-    except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+    except Exception:
+        app.logger.exception("Failed to reset settings")
+        abort(500, "Failed to reset settings")
 
 
 @app.route('/api/stats', methods=['GET'])
@@ -501,106 +593,96 @@ def api_get_models():
     return jsonify(get_available_models())
 
 
+def delete_artifact(root, label):
+    name = json_object().get('name')
+    try:
+        target = managed_child(root, name)
+    except ValueError:
+        abort(400, f"Invalid {label.lower()} name")
+    if not real_directory(target):
+        abort(404, f"{label} not found")
+    try:
+        if hasattr(os, 'geteuid') and target.stat().st_uid != os.geteuid():
+            abort(403, f"The dashboard user must own this {label.lower()}")
+        shutil.rmtree(target)
+    except FileNotFoundError:
+        abort(404, f"{label} not found")
+    except OSError:
+        app.logger.exception("Failed to delete %s", label.lower())
+        abort(500, f"Failed to delete {label.lower()}")
+    return jsonify({'success': True, 'message': f'{label} deleted'})
+
+
 @app.route('/api/models/delete', methods=['POST'])
 def api_delete_model():
-    """Delete a model directory and its contents."""
-    try:
-        model_name = request.json.get('name')
-        if not model_name:
-            return jsonify({'success': False, 'message': 'Model name required'}), 400
-        target = _safe_relative_path(Path(MODELS_DIR), Path(MODELS_DIR) / model_name)
-        if not target.exists():
-            return jsonify({'success': False, 'message': 'Model not found'}), 404
-        if not target.is_dir():
-            return jsonify({'success': False, 'message': 'Invalid model path'}), 400
-        shutil.rmtree(target)
-        return jsonify({'success': True, 'message': 'Model deleted'})
-    except ValueError as e:
-        return jsonify({'success': False, 'message': str(e)}), 400
-    except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+    return delete_artifact(MODELS_DIR, 'Model')
 
 
 @app.route('/api/results', methods=['GET'])
 def api_get_results():
-    """Get list of result images."""
+    """Get list of available results."""
     return jsonify(get_results())
 
 
 @app.route('/api/results/delete', methods=['POST'])
 def api_delete_result_set():
-    """Delete a result directory."""
-    try:
-        result_name = request.json.get('name')
-        if not result_name:
-            return jsonify({'success': False, 'message': 'Result name required'}), 400
-        target = _safe_relative_path(Path(RESULTS_DIR), Path(RESULTS_DIR) / result_name)
-        if not target.exists():
-            return jsonify({'success': False, 'message': 'Result set not found'}), 404
-        if not target.is_dir():
-            return jsonify({'success': False, 'message': 'Invalid result path'}), 400
-        shutil.rmtree(target)
-        return jsonify({'success': True, 'message': 'Result set deleted'})
-    except ValueError as e:
-        return jsonify({'success': False, 'message': str(e)}), 400
-    except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+    return delete_artifact(RESULTS_DIR, 'Result set')
 
 
 @app.route('/api/results/<path:filepath>')
 def api_serve_result(filepath):
-    """Serve result image file."""
-    return send_from_directory('.', filepath)
+    """Serve an image from a managed result set."""
+    parts = PurePosixPath(filepath).parts
+    if len(parts) != 3 or parts[0] != RESULTS_DIR:
+        abort(404, "Result image not found")
+    try:
+        directory = managed_child(RESULTS_DIR, parts[1])
+        image = managed_child(directory, parts[2])
+    except ValueError:
+        abort(404, "Result image not found")
+    if image.suffix.lower() not in IMAGE_TYPES or not real_file(image):
+        abort(404, "Result image not found")
+    return send_from_directory(image.parent, image.name)
 
 
 @app.route('/api/training/start', methods=['POST'])
 def api_start_training():
     """Start training process."""
-    global training_state
-    
-    if training_state['is_running']:
-        return jsonify({'success': False, 'message': 'Training already in progress'}), 400
-
-    payload = request.json or {}
+    payload = json_object()
     mode = payload.get('mode', 'train')
-    tuning_requested = payload.get('tuning')
-    trials_requested = payload.get('trials')
-
-    settings = load_settings()
-    if tuning_requested is not None:
-        settings['tuning'] = bool(tuning_requested)
-    if trials_requested is not None:
+    if mode not in ('train', 'tune', 'demo'):
+        abort(400, "Invalid training mode")
+    overrides = {}
+    if payload.get('tuning') is not None:
+        if not isinstance(payload['tuning'], bool):
+            abort(400, "Tuning must be true or false")
+        overrides['tuning'] = payload['tuning']
+    if payload.get('trials') is not None:
+        trials = payload['trials']
+        if isinstance(trials, bool) or not isinstance(trials, (int, str)):
+            abort(400, "Trials must be a positive integer")
         try:
-            settings['trials'] = int(trials_requested)
-        except (TypeError, ValueError):
-            pass
-
-    # Ensure main.py runs training path even when tuning is enabled
-    settings['mode'] = 'train' if mode in ('train', 'tune') else mode
-    save_settings(settings)
-
-    effective_mode = 'tune' if settings.get('tuning') and settings['mode'] == 'train' else settings['mode']
-
-    # Start training in background thread
-    thread = threading.Thread(target=run_training_process, args=(effective_mode,), daemon=True)
-    thread.start()
-    
-    return jsonify({'success': True, 'message': f'{effective_mode.capitalize()} started'})
+            overrides['trials'] = int(trials)
+        except ValueError:
+            abort(400, "Trials must be a positive integer")
+        if overrides['trials'] <= 0:
+            abort(400, "Trials must be a positive integer")
+    return start_training_process(mode, overrides, busy_message='Training already in progress')
 
 
 @app.route('/api/training/stop', methods=['POST'])
 def api_stop_training():
     """Stop training process."""
-    global training_state
-    
-    if not training_state['is_running']:
-        return jsonify({'success': False, 'message': 'No training in progress'}), 400
-    
-    if training_state['process']:
-        training_state['process'].terminate()
+    with training_lock:
+        if not training_state['is_running']:
+            return jsonify({'success': False, 'message': 'No training in progress'}), 400
+
+        process = training_state['process']
+        if process is None:
+            return jsonify({'success': False, 'message': 'Process is starting'}), 409
+        process.terminate()
         training_state['elapsed'] = _current_elapsed_time()
         training_state['start_time'] = None
-        training_state['is_running'] = False
         training_state['progress']['message'] = 'Stopped by user'
     
     return jsonify({'success': True, 'message': 'Training stopped'})
@@ -645,114 +727,84 @@ def api_logs_stream():
 @app.route('/api/demo/run', methods=['POST'])
 def api_run_demo():
     """Run demo/evaluation on images."""
-    global training_state
-    
-    if training_state['is_running']:
-        return jsonify({'success': False, 'message': 'Another process is running'}), 400
-    
-    # Optionally override input path
-    input_path = request.json.get('input_path')
-    if input_path:
-        settings = load_settings()
-        settings['input_path'] = input_path
-        settings['mode'] = 'demo'
-        save_settings(settings)
-    
-    # Start demo in background thread
-    thread = threading.Thread(target=run_training_process, args=('demo',), daemon=True)
-    thread.start()
-    
-    return jsonify({'success': True, 'message': 'Demo started'})
+    input_path = json_object().get('input_path')
+    if input_path is not None and not isinstance(input_path, str):
+        abort(400, "Input path must be a string")
+    overrides = {'input_path': input_path} if input_path else {}
+    return start_training_process('demo', overrides)
 
 
 @app.route('/api/tune/start', methods=['POST'])
 def api_start_tuning():
     """Start hyperparameter tuning."""
-    global training_state
-    
-    if training_state['is_running']:
-        return jsonify({'success': False, 'message': 'Another process is running'}), 400
-    
-    # Enable tuning in settings
-    settings = load_settings()
-    settings['tuning'] = True
-    settings['mode'] = 'train'
-    save_settings(settings)
-    
-    # Start tuning in background thread
-    thread = threading.Thread(target=run_training_process, args=('tune',), daemon=True)
-    thread.start()
-    
-    return jsonify({'success': True, 'message': 'Hyperparameter tuning started'})
+    return start_training_process('tune', {'tuning': True}, message='Hyperparameter tuning started')
 
 
 @app.route('/api/model/load', methods=['POST'])
 def api_load_model():
-    """Update settings to preload a specific model."""
-    model_path = request.json.get('model_path')
-    
-    if not model_path or not os.path.exists(model_path):
-        return jsonify({'success': False, 'message': 'Invalid model path'}), 400
-    
+    """Select a weight checkpoint from the model browser."""
+    model_path = json_object().get('model_path')
+    if not isinstance(model_path, str) or not model_path:
+        abort(400, "Select a model checkpoint")
+    checkpoint = Path(model_path)
+    try:
+        relative = checkpoint.resolve().relative_to(Path(MODELS_DIR).resolve())
+        directory = managed_child(MODELS_DIR, relative.parts[0]) if len(relative.parts) == 2 else None
+    except (OSError, ValueError):
+        abort(400, "Select a weight checkpoint from the models directory")
+    if directory is None or linked_path(checkpoint.parent) or not weight_file(checkpoint):
+        abort(400, "Select a weight checkpoint from the models directory")
+
     settings = load_settings()
+    if not isinstance(settings, dict) or settings.keys() == {'error'}:
+        abort(500, "Failed to load settings")
     settings['preload'] = True
     settings['preload_path'] = model_path
-    save_settings(settings)
-    
+    if not save_settings(settings):
+        abort(500, "Failed to save settings")
     return jsonify({'success': True, 'message': f'Model path set to {model_path}'})
 
 
 @app.route('/api/datasets', methods=['GET'])
 def api_get_datasets():
     """Get available datasets."""
-    datasets = []
-    dataset_path = Path('dataset')
-    
-    if dataset_path.exists():
-        for ds in dataset_path.iterdir():
-            if ds.is_dir():
-                datasets.append({
-                    'name': ds.name,
-                    'path': str(ds),
-                    'has_train': (ds / 'images' / 'train').exists(),
-                    'has_test': (ds / 'images' / 'test').exists(),
-                    'has_val': (ds / 'images' / 'val').exists()
-                })
-    
-    return jsonify(datasets)
+    return jsonify([
+        {
+            'name': directory.name,
+            'path': directory.as_posix(),
+            'has_train': real_directory(directory / 'images' / 'train'),
+            'has_test': real_directory(directory / 'images' / 'test'),
+            'has_val': real_directory(directory / 'images' / 'val'),
+        }
+        for directory in artifact_directories('dataset')
+    ])
 
 
-@app.route('/api/logs/model/<path:model_name>', methods=['GET'])
+@app.route('/api/logs/model/<model_name>', methods=['GET'])
 def api_get_model_logs(model_name):
-    """Get logs for a specific model."""
-    logs_path = Path(MODELS_DIR) / model_name / 'logs'
-    times_path = Path(MODELS_DIR) / model_name / 'times'
-    psnr_path = Path(MODELS_DIR) / model_name / 'max_psnrs.txt'
-    
-    result = {
-        'logs': [],
-        'times': [],
-        'psnrs': []
-    }
-    
-    if logs_path.exists():
-        for log_file in logs_path.glob('*.log'):
-            result['logs'].append({
-                'name': log_file.name,
-                'content': log_file.read_text()
-            })
-    
-    if times_path.exists():
-        for time_file in times_path.glob('*.txt'):
-            result['times'].append({
-                'name': time_file.name,
-                'content': time_file.read_text()
-            })
-    
-    if psnr_path.exists():
-        result['psnrs'] = psnr_path.read_text().strip().split('\n')
-    
-    return jsonify(result)
+    """Read log files belonging to a managed model."""
+    try:
+        directory = managed_child(MODELS_DIR, model_name)
+    except ValueError:
+        abort(404, "Model not found")
+    if not real_directory(directory):
+        abort(404, "Model not found")
+
+    def read_logs(folder, pattern):
+        if not real_directory(folder):
+            return []
+        return [
+            {'name': path.name, 'content': path.read_text(encoding='utf-8', errors='replace')}
+            for path in folder.glob(pattern)
+            if real_file(path)
+        ]
+
+    psnr_path = directory / 'max_psnrs.txt'
+    return jsonify({
+        'logs': read_logs(directory / 'logs', '*.log'),
+        'times': read_logs(directory / 'times', '*.txt'),
+        'psnrs': psnr_path.read_text(encoding='utf-8', errors='replace').splitlines() if real_file(psnr_path) else [],
+    })
 
 
 # ============== AutoConfig Routes ==============
@@ -760,10 +812,11 @@ def api_get_model_logs(model_name):
 @app.route('/api/autoconfig/detect', methods=['GET'])
 def api_autoconfig_detect():
     """Detect hardware and get recommendations."""
+    upscale_factor = request.args.get('upscale_factor', 2, type=int)
+    if upscale_factor not in (2, 3, 4, 8):
+        abort(400, "Upscale factor must be 2, 3, 4, or 8")
     try:
         from autoconfig import AutoConfig, MachineSpecs
-        
-        upscale_factor = request.args.get('upscale_factor', 2, type=int)
         
         specs = MachineSpecs()
         autoconfig = AutoConfig(specs, upscale_factor=upscale_factor)
@@ -807,26 +860,28 @@ def api_autoconfig_detect():
             'recommendations': recommendations
         })
     
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+    except Exception:
+        app.logger.exception("Hardware detection failed")
+        abort(500, "Hardware detection failed")
 
 
 @app.route('/api/autoconfig/apply', methods=['POST'])
 def api_autoconfig_apply():
     """Apply autoconfiguration to settings."""
+    payload = json_object()
+    upscale_factor = payload.get('upscale_factor')
+    if upscale_factor is None:
+        current = load_settings()
+        if not isinstance(current, dict) or current.keys() == {'error'}:
+            abort(500, "Failed to load settings")
+        upscale_factor = current.get('upscale_factor', 2)
+    if upscale_factor not in (2, 3, 4, 8):
+        abort(400, "Upscale factor must be 2, 3, 4, or 8")
+    create_backup = payload.get('backup', True)
+    if not isinstance(create_backup, bool):
+        abort(400, "Backup must be true or false")
     try:
         from autoconfig import AutoConfig, MachineSpecs
-        
-        upscale_factor = request.json.get('upscale_factor')
-        create_backup = request.json.get('backup', True)
-        
-        # Load current settings for upscale factor if not specified
-        if upscale_factor is None:
-            current = load_settings()
-            upscale_factor = current.get('upscale_factor', 2)
         
         # Generate and apply configuration
         specs = MachineSpecs()
@@ -840,11 +895,9 @@ def api_autoconfig_apply():
             'tier': autoconfig.tier.upper()
         })
     
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+    except Exception:
+        app.logger.exception("Failed to apply autoconfiguration")
+        abort(500, "Failed to apply autoconfiguration")
 
 
 @app.route('/api/autoconfig/compare', methods=['GET'])
@@ -884,11 +937,9 @@ def api_autoconfig_compare():
             'comparison': comparison
         })
     
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+    except Exception:
+        app.logger.exception("Failed to compare settings")
+        abort(500, "Failed to compare settings")
 
 
 def cleanup():
@@ -915,26 +966,30 @@ signal.signal(signal.SIGTERM, signal_handler)
 signal.signal(signal.SIGINT, signal_handler)
 
 
-def run_server(host='0.0.0.0', port=5000, debug=False):
+def run_server(host='127.0.0.1', port=5000, debug=False):
     """Run the Flask development server."""
+    if not is_loopback(host):
+        raise ValueError("Use a loopback host for the local dashboard")
+    address = f'[{host}]' if ':' in host else host
     print(f"""
 ╔══════════════════════════════════════════════════════════════╗
 ║          ESPCN PyTorch Web Server                            ║
 ╠══════════════════════════════════════════════════════════════╣
-║  Dashboard: http://{host}:{port}                               ║
-║  API Docs:  http://{host}:{port}/api                           ║
+║  Dashboard: http://{address}:{port}                               ║
 ╚══════════════════════════════════════════════════════════════╝
     """)
-    app.run(host=host, port=port, debug=debug, threaded=True)
+    app.run(host=host, port=port, debug=debug, threaded=True, use_debugger=False)
 
 
 if __name__ == '__main__':
     import argparse
     
     parser = argparse.ArgumentParser(description='ESPCN PyTorch Web Server')
-    parser.add_argument('--host', default='0.0.0.0', help='Host to bind to')
+    parser.add_argument('--host', default='127.0.0.1', help='Loopback host to bind to')
     parser.add_argument('--port', type=int, default=5000, help='Port to bind to')
-    parser.add_argument('--debug', action='store_true', help='Enable debug mode')
+    parser.add_argument('--debug', action='store_true', help='Enable debug logging and reloading')
     
     args = parser.parse_args()
+    if not is_loopback(args.host):
+        parser.error("--host must be a loopback address")
     run_server(host=args.host, port=args.port, debug=args.debug)
