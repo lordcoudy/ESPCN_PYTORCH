@@ -18,7 +18,7 @@ from collections import deque
 from datetime import datetime
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 # Suppress multiprocessing semaphore warnings on macOS
@@ -38,6 +38,7 @@ from flask import (Flask, Response, abort, jsonify, render_template, request,
 from werkzeug.exceptions import HTTPException
 
 from custom_logger import PROGRESS_PREFIX
+from settings_io import write_settings
 
 # Initialize Flask app
 app = Flask(__name__, 
@@ -74,6 +75,7 @@ training_state = {
 }
 
 training_lock = threading.Lock()
+settings_lock = threading.RLock()
 
 
 def is_loopback(host):
@@ -184,20 +186,13 @@ def load_settings():
 
 def save_settings(settings):
     """Save settings to YAML file."""
-    temporary = None
     try:
-        target = Path(SETTINGS_FILE).resolve()
-        with NamedTemporaryFile(mode='w', dir=target.parent, encoding='utf-8', delete=False) as stream:
-            temporary = Path(stream.name)
-            yaml.safe_dump(settings, stream, default_flow_style=False, sort_keys=False)
-        temporary.replace(target)
+        with settings_lock:
+            write_settings(SETTINGS_FILE, settings)
         return True
     except (OSError, yaml.YAMLError):
         app.logger.exception("Failed to save settings")
         return False
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def get_system_stats():
@@ -307,18 +302,18 @@ def artifact_details(path):
 
 
 def get_available_models():
-    """List model directories and their latest weight checkpoint."""
+    """List model directories and their available weight checkpoints."""
     models = []
     for directory in artifact_directories(MODELS_DIR):
-        latest = max(
-            (path for path in directory.iterdir() if weight_file(path)),
-            key=lambda path: path.stat().st_mtime,
-            default=None,
+        checkpoints = sorted(
+            (artifact_details(path) for path in directory.iterdir() if weight_file(path)),
+            key=lambda checkpoint: (checkpoint['modified'], checkpoint['name']),
+            reverse=True,
         )
         models.append({
             'name': directory.name,
             'path': directory.as_posix(),
-            'checkpoints': [artifact_details(latest)] if latest is not None else [],
+            'checkpoints': checkpoints,
             'has_logs': real_directory(directory / 'logs'),
             'has_times': real_directory(directory / 'times'),
         })
@@ -344,14 +339,14 @@ def start_training_process(mode, overrides, *, message=None, busy_message='Anoth
         if training_state['is_running']:
             return jsonify({'success': False, 'message': busy_message}), 400
 
-        settings = load_settings()
-        if not isinstance(settings, dict) or settings.keys() == {'error'}:
-            return jsonify({'success': False, 'message': 'Failed to load settings'}), 500
-
-        settings.update(overrides)
-        settings['mode'] = 'train' if mode in ('train', 'tune') else mode
-        if not save_settings(settings):
-            return jsonify({'success': False, 'message': 'Failed to save settings'}), 500
+        with settings_lock:
+            settings = load_settings()
+            if not isinstance(settings, dict) or settings.keys() == {'error'}:
+                return jsonify({'success': False, 'message': 'Failed to load settings'}), 500
+            settings.update(overrides)
+            settings['mode'] = 'train' if mode in ('train', 'tune') else mode
+            if not save_settings(settings):
+                return jsonify({'success': False, 'message': 'Failed to save settings'}), 500
 
         effective_mode = settings['mode']
         if effective_mode == 'train' and settings.get('tuning'):
@@ -692,13 +687,14 @@ def api_load_model():
     if directory is None or linked_path(checkpoint.parent) or not weight_file(checkpoint):
         abort(400, "Select a weight checkpoint from the models directory")
 
-    settings = load_settings()
-    if not isinstance(settings, dict) or settings.keys() == {'error'}:
-        abort(500, "Failed to load settings")
-    settings['preload'] = True
-    settings['preload_path'] = model_path
-    if not save_settings(settings):
-        abort(500, "Failed to save settings")
+    with settings_lock:
+        settings = load_settings()
+        if not isinstance(settings, dict) or settings.keys() == {'error'}:
+            abort(500, "Failed to load settings")
+        settings['preload'] = True
+        settings['preload_path'] = model_path
+        if not save_settings(settings):
+            abort(500, "Failed to save settings")
     return jsonify({'success': True, 'message': f'Model path set to {model_path}'})
 
 
@@ -807,12 +803,7 @@ def api_autoconfig_apply():
     """Apply autoconfiguration to settings."""
     payload = json_object()
     upscale_factor = payload.get('upscale_factor')
-    if upscale_factor is None:
-        current = load_settings()
-        if not isinstance(current, dict) or current.keys() == {'error'}:
-            abort(500, "Failed to load settings")
-        upscale_factor = current.get('upscale_factor', 2)
-    if upscale_factor not in (2, 3, 4, 8):
+    if upscale_factor is not None and upscale_factor not in (2, 3, 4, 8):
         abort(400, "Upscale factor must be 2, 3, 4, or 8")
     create_backup = payload.get('backup', True)
     if not isinstance(create_backup, bool):
@@ -820,10 +811,17 @@ def api_autoconfig_apply():
     try:
         from autoconfig import AutoConfig, MachineSpecs
         
-        # Generate and apply configuration
         specs = MachineSpecs()
-        autoconfig = AutoConfig(specs, upscale_factor=upscale_factor)
-        optimized_config = autoconfig.apply_to_current_settings(SETTINGS_FILE, backup=create_backup)
+        with settings_lock:
+            if upscale_factor is None:
+                current = load_settings()
+                if not isinstance(current, dict) or current.keys() == {'error'}:
+                    abort(500, "Failed to load settings")
+                upscale_factor = current.get('upscale_factor', 2)
+                if upscale_factor not in (2, 3, 4, 8):
+                    abort(400, "Upscale factor must be 2, 3, 4, or 8")
+            autoconfig = AutoConfig(specs, upscale_factor=upscale_factor)
+            optimized_config = autoconfig.apply_to_current_settings(SETTINGS_FILE, backup=create_backup)
         
         return jsonify({
             'success': True,
@@ -832,6 +830,8 @@ def api_autoconfig_apply():
             'tier': autoconfig.tier.upper()
         })
     
+    except HTTPException:
+        raise
     except Exception:
         app.logger.exception("Failed to apply autoconfiguration")
         abort(500, "Failed to apply autoconfiguration")
