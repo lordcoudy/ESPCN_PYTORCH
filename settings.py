@@ -3,7 +3,6 @@ from functools import cache
 from os.path import join
 
 import numpy
-import progress.bar
 import torch
 import yaml
 from torch import nn, optim
@@ -66,7 +65,7 @@ class Settings:
         self.compile_model = self.dictionary.get('compile_model', False)
         self.channels_last = self.dictionary.get('channels_last', False)
         self.persistent_workers = self.dictionary.get('persistent_workers', False)
-        self.optimized = self.dictionary['optimized']
+        self.optimized = self.dictionary.get('optimized', False)
         self.num_classes = self.dictionary['num_classes']
         self.separable = self.dictionary['separable']
         self.dropout_rate = self.dictionary.get('dropout_rate', 0.0)
@@ -89,17 +88,6 @@ class Settings:
         self.use_fused_optimizer = self.dictionary.get('use_fused_optimizer', False)
         self.cache_dataset = self.dictionary.get('cache_dataset', False)
         self.compile_mode = self.dictionary.get('compile_mode', 'default')  # default, reduce-overhead, max-autotune
-        
-        train_set = get_training_set(self.upscale_factor)
-        test_set = get_test_set(self.upscale_factor)
-        val_set = get_validation_set(self.upscale_factor)
-        
-        # Cache datasets in RAM if enabled (eliminates I/O bottleneck)
-        if self.cache_dataset:
-            from data import CachedDataset
-            train_set = CachedDataset(train_set)
-            test_set = CachedDataset(test_set)
-            val_set = CachedDataset(val_set)
         
         if self.optimized:
             self.pruning = False
@@ -125,6 +113,10 @@ class Settings:
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
         
+        self._testing_data_loader = None
+        if self.mode != 'train':
+            return
+
         self._model = self.create_training_model()
         self._criterion = nn.MSELoss().to(self._device)
         self._optimizer = self.create_optimizer(self._model)
@@ -133,10 +125,18 @@ class Settings:
             device='cuda' if device_type == 'cuda' else 'cpu',
             enabled=self.mixed_precision and device_type == 'cuda'
         )
+        train_set = self.prepare_dataset(get_training_set)
+        val_set = self.prepare_dataset(get_validation_set)
         self._training_data_loader = self.create_data_loader(train_set, self._batch_size, shuffle=True)
-        self._testing_data_loader = self.create_data_loader(test_set, self.test_batch_size)
         self._validation_data_loader = self.create_data_loader(val_set, self.test_batch_size)
         self.reset_scheduler()
+
+    def prepare_dataset(self, load_dataset):
+        dataset = load_dataset(self.upscale_factor)
+        if self.cache_dataset:
+            from data import CachedDataset
+            dataset = CachedDataset(dataset)
+        return dataset
 
     def create_training_model(self):
         model = self.create_model()
@@ -293,6 +293,10 @@ class Settings:
 
     @property
     def testing_data_loader(self):
+        if self._testing_data_loader is None:
+            self._testing_data_loader = self.create_data_loader(
+                self.prepare_dataset(get_test_set), self.test_batch_size
+            )
         return self._testing_data_loader
 
     @property

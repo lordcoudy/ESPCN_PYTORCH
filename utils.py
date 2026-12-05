@@ -1,6 +1,8 @@
 import os
 import time
 from functools import wraps
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional
 
 import torch
@@ -10,6 +12,7 @@ from torch.nn.utils import prune
 from custom_logger import get_logger
 
 logger = get_logger('utils')
+BEST_CHECKPOINT_FILE = 'best_checkpoint.txt'
 
 
 def sync_device(device: torch.device) -> None:
@@ -250,6 +253,17 @@ def checkpoint(settings, model: torch.nn.Module, epoch: int) -> str:
     torch.save(model.state_dict(), model_path)
     logger.debug(f"Checkpoint saved to {model_path}")
     return model_path
+
+
+def record_best_checkpoint(checkpoint_path):
+    path = Path(checkpoint_path)
+    with NamedTemporaryFile('w', dir=path.parent, encoding='utf-8', delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(path.name + '\n')
+    try:
+        temporary.replace(path.with_name(BEST_CHECKPOINT_FILE))
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def load_checkpoint_weights(model: torch.nn.Module, path: str) -> None:

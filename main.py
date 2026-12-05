@@ -60,6 +60,8 @@ if __name__ == '__main__':
             logger.info("Training mode")
             if train(config) != -2:
                 break
+            if not config.tuning:
+                config.reset_scheduler()
     elif config.mode == 'demo':
         logger.info("Demo mode")
         run(config)
