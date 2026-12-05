@@ -72,7 +72,7 @@ def process_image(
 
 
 def load_weights(settings, path):
-    model = settings.create_model()
+    model = settings.create_model(pretrained_classifier=False)
     load_checkpoint_weights(model, path)
     model.eval()
     return model

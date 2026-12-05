@@ -8,6 +8,7 @@ from unittest.mock import patch
 import torch
 import yaml
 from torch.utils.data import DataLoader, TensorDataset
+from torchvision import models
 
 import demo
 import training
@@ -110,6 +111,24 @@ class TrainingWorkflowTests(unittest.TestCase):
         data = torch.rand(1, 1, 12, 12)
         with torch.inference_mode():
             torch.testing.assert_close(restored(data), model(data))
+
+    def test_object_aware_checkpoint_reloads_without_pretrained_download(self):
+        resnet18 = models.resnet18
+
+        def local_resnet18(*, weights):
+            self.assertIsNone(weights)
+            return resnet18(weights=weights)
+
+        architecture = {"optimized": True, "num_classes": 2}
+        path = Path("object_aware.pth")
+        with patch("model_ench.models.resnet18", side_effect=local_resnet18):
+            template = self.settings(mode="demo", **architecture).create_model(pretrained_classifier=False)
+            torch.save(template.state_dict(), path)
+            preload = dict(architecture, preload=True, preload_path=str(path))
+            demo_model = demo.load_model(self.settings(mode="demo", **preload))
+            training_model = self.settings(mode="train", **preload).model
+        torch.testing.assert_close(template.state_dict(), demo_model.state_dict())
+        torch.testing.assert_close(template.state_dict(), training_model.state_dict())
 
     def test_uneven_accumulation_matches_a_single_batch(self):
         settings = SimpleNamespace(

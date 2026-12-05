@@ -141,8 +141,9 @@ class Settings:
         return dataset
 
     def create_training_model(self):
-        model = self.create_model()
-        if self.mode == 'train' and self.preload:
+        preload = self.mode == 'train' and self.preload
+        model = self.create_model(pretrained_classifier=not preload)
+        if preload:
             from utils import load_checkpoint_weights
             load_checkpoint_weights(model, self.preload_path)
 
@@ -331,7 +332,7 @@ class Settings:
         name += f"_seed({self.seed})_batch_size({self._batch_size})"
         return name
 
-    def create_model(self, *, dropout_rate=None):
+    def create_model(self, *, dropout_rate=None, pretrained_classifier=True):
         """Create a new model instance with current settings."""
         dropout_rate = self.dropout_rate if dropout_rate is None else dropout_rate
         if self.optimized:
@@ -341,6 +342,7 @@ class Settings:
                 upscale_factor=self.upscale_factor,
                 separable=self.separable,
                 dropout_rate=dropout_rate,
+                pretrained_classifier=pretrained_classifier,
             )
         else:
             from model import ESPCN as espcn

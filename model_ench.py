@@ -13,9 +13,10 @@ class Classifier(nn.Module):
     Args:
         num_classes: Number of object classes to classify
     """
-    def __init__(self, num_classes: int):
+    def __init__(self, num_classes: int, pretrained: bool = True):
         super().__init__()
-        self.base_model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
+        weights = models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+        self.base_model = models.resnet18(weights=weights)
         
         # Adapt for single-channel (Y luminance) input
         num_channels = 1
@@ -65,10 +66,11 @@ class ObjectAwareESPCN(nn.Module):
         num_channels: int = 1, 
         separable: bool = False,
         dropout_rate: float = 0.0,
+        pretrained_classifier: bool = True,
     ):
         super().__init__()
         self.num_classes = num_classes
-        self.classifier = Classifier(num_classes)
+        self.classifier = Classifier(num_classes, pretrained=pretrained_classifier)
         self.espcn_networks = nn.ModuleList([
             ESPCN(
                 upscale_factor=upscale_factor,

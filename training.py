@@ -192,7 +192,7 @@ def train_model(settings):
     if best_checkpoint is None:
         raise RuntimeError("Training did not select a checkpoint")
     logger.info(f"Testing checkpoint selected by validation: {best_checkpoint}")
-    selected_model = settings.create_model()
+    selected_model = settings.create_model(pretrained_classifier=False)
     load_checkpoint_weights(selected_model, best_checkpoint)
     test(settings, model=selected_model)
     get_params(settings.model)
