@@ -27,10 +27,12 @@ For training it uses the BSDS500 dataset.
     ```
 
 
-3. Create a virtual environment and install dependencies:
+3. Install dependencies with Python 3.13 or 3.14 (excluding 3.14.1).
     ```bash
     poetry install --no-root
     ```
+
+    The macOS Torch packages support Apple Silicon on macOS 14 or later. The Linux and Windows lock uses CUDA 12.6 wheels.
 
 ## Usage
 All configurations are made in the [settings.yaml](settings.yaml) file.
@@ -84,8 +86,8 @@ To run the demo, set the mode to demo in settings.yaml:
 ```yaml
 mode: demo
 ```
-**Note:** You should have a .pth model file in the models directory.\
-\
+Demo uses compatible weights under `model_path`. Set `preload: true` and `preload_path` to choose a specific checkpoint.
+
 Then run:
 ```commandline
 poetry run python main.py
@@ -136,7 +138,7 @@ cuda: true
 tuning: false
 trials: 150 # Tuning trials
 mixed_precision: true
-optimized: false # Enable Classifier
+optimized: false # Opt into experimental object-aware routing
 num_classes: 5 # Number of classes for Classifier
 separable: true # Enable separable Conv2d
 scheduler: false # Enable learning rate scheduler
@@ -156,7 +158,7 @@ cycles: 200
 The model can be exported after training. The exported model will be saved in the specified directory in .pth and jit traced formats.
 
 ## Testing the Model
-The model is tested using the test function, which evaluates the model on the test dataset and prints the average PSNR, maximum MSE, and minimum MSE.
+Training selects checkpoints on the validation split, then records per-image mean PSNR and SSIM on the held-out test split once for the selected checkpoint.
 ## License
 This project is licensed under the MIT License.
 

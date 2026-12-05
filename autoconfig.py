@@ -16,6 +16,7 @@ import torch
 import yaml
 
 from custom_logger import get_logger
+from settings_io import write_settings
 
 logger = get_logger('autoconfig')
 
@@ -247,8 +248,7 @@ class AutoConfig:
         with open(settings_path, 'r') as f:
             optimized = self._apply_recommendations(yaml.safe_load(f))
 
-        with open(settings_path, 'w') as f:
-            yaml.safe_dump(optimized, f, default_flow_style=False, sort_keys=False)
+        write_settings(settings_path, optimized)
         
         logger.info(f"Auto-configured settings applied to: {settings_path}")
         return optimized

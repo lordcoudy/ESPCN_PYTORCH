@@ -1,8 +1,17 @@
+import json
 import logging
 import os
 
 # Global flag to control console verbosity (set by Settings)
 _verbose_logging = False
+PROGRESS_PREFIX = "ESPCN_PROGRESS "
+
+
+def report_progress(mode, **progress):
+    """Send a progress record to the dashboard independently of console logs."""
+    if os.environ.get("ESPCN_REPORT_PROGRESS") == "1":
+        record = {'mode': mode, 'progress': progress}
+        print(PROGRESS_PREFIX + json.dumps(record, allow_nan=False), flush=True)
 
 
 def set_verbose_logging(verbose: bool) -> None:

@@ -1,17 +1,18 @@
 import os
 import time
-from os.path import isdir
+from functools import wraps
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional
 
 import torch
 import torch.nn.functional as F
-from PIL import Image
 from torch.nn.utils import prune
-from torchvision.transforms import ToTensor
 
 from custom_logger import get_logger
 
 logger = get_logger('utils')
+BEST_CHECKPOINT_FILE = 'best_checkpoint.txt'
 
 
 def sync_device(device: torch.device) -> None:
@@ -105,14 +106,19 @@ def calculate_ssim(
 
 
 def measure_time(func):
+    @wraps(func)
     def wrap(*args, **kwargs):
         start = time.time_ns()
         result = func(*args, **kwargs)
         end = time.time_ns()
 
-        from settings import model_dir_i
-        os.makedirs(model_dir_i(), exist_ok=True)
-        times_dir = os.path.join(model_dir_i(), 'times')
+        settings = args[0] if args else kwargs.get('settings')
+        if hasattr(settings, 'model_dir'):
+            model_dir = settings.model_dir
+        else:
+            from settings import model_dir_i
+            model_dir = model_dir_i()
+        times_dir = os.path.join(model_dir, 'times')
         os.makedirs(times_dir, exist_ok=True)
         with open(f'{times_dir}/time_{func.__name__}.txt', 'a+') as f:
             print(func.__name__, f'{end - start} ns', file=f)
@@ -158,7 +164,7 @@ def backPropagate(
     optimizer: torch.optim.Optimizer,
     max_grad_norm: Optional[float] = 1.0,
     should_step: bool = True
-) -> None:
+) -> bool:
     """Backpropagate loss with optional gradient scaling, clipping, and accumulation.
     
     Gradient accumulation allows simulating larger batch sizes without OOM errors.
@@ -169,25 +175,43 @@ def backPropagate(
         optimizer: Optimizer to step
         max_grad_norm: Maximum gradient norm for clipping (None to disable)
         should_step: Whether to step optimizer (False for gradient accumulation)
+
+    Returns:
+        Whether the optimizer actually stepped.
     """
-    # Scale loss by accumulation steps for proper gradient averaging
-    if settings.gradient_accumulation_steps > 1:
-        loss = loss / settings.gradient_accumulation_steps
-    
     if settings.scaler is not None and settings.scaler.is_enabled():
         settings.scaler.scale(loss).backward()
         if should_step:
             if max_grad_norm is not None:
                 settings.scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(optimizer.param_groups[0]['params'], max_grad_norm)
+            previous_scale = settings.scaler.get_scale()
             settings.scaler.step(optimizer)
             settings.scaler.update()
+            return settings.scaler.get_scale() >= previous_scale
     else:
         loss.backward()
         if should_step:
             if max_grad_norm is not None:
                 torch.nn.utils.clip_grad_norm_(optimizer.param_groups[0]['params'], max_grad_norm)
             optimizer.step()
+            return True
+    return False
+
+
+def train_step(settings, data, target, model, optimizer, iteration, loader):
+    """Accumulate gradients and flush the last group even when it is short."""
+    accumulation = settings.gradient_accumulation_steps
+    group_start = (iteration - 1) // accumulation * accumulation
+    group_end = min(group_start + accumulation, len(loader))
+    samples_in_group = min(group_end * loader.batch_size, len(loader.dataset)) - group_start * loader.batch_size
+    if iteration == group_start + 1:
+        optimizer.zero_grad(set_to_none=True)
+    loss = calculateLoss(settings, data, target, model)
+    stepped = backPropagate(
+        settings, loss * (data.size(0) / samples_in_group), optimizer, should_step=iteration == group_end
+    )
+    return loss.item(), stepped
 
 @measure_time
 def prune_model(model: torch.nn.Module, amount: float = 0.2) -> None:
@@ -232,6 +256,17 @@ def checkpoint(settings, model: torch.nn.Module, epoch: int) -> str:
     return model_path
 
 
+def record_best_checkpoint(checkpoint_path):
+    path = Path(checkpoint_path)
+    with NamedTemporaryFile('w', dir=path.parent, encoding='utf-8', delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(path.name + '\n')
+    try:
+        temporary.replace(path.with_name(BEST_CHECKPOINT_FILE))
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def load_checkpoint_weights(model: torch.nn.Module, path: str) -> None:
     """Load tensor weights into a model constructed from local settings."""
     weights = torch.load(path, map_location='cpu', weights_only=True)
@@ -251,35 +286,14 @@ def load_checkpoint_weights(model: torch.nn.Module, path: str) -> None:
 
 @measure_time
 def export_model(settings, model: torch.nn.Module, epoch: int) -> str:
-    """Export JIT-traced model for production deployment.
-    
-    Args:
-        settings: Settings object with paths and device configuration
-        model: Model to export
-        epoch: Current epoch number
-    
-    Returns:
-        Path to exported model
-    """
-    model.eval()
-    
-    # Use test image or default sample
-    if isdir(settings.input_path):
-        input_path = "./dataset/BSDS500/images/test/3063.jpg"
-    else:
-        input_path = settings.input_path
-    
-    img = Image.open(input_path).convert('YCbCr')
-    y, _, _ = img.split()
-    
-    input_tensor = ToTensor()(y).unsqueeze(0).to(settings.device)
+    """Export a reloadable TorchScript model from the eager network."""
+    eager_model = getattr(model, '_orig_mod', model).eval()
+    input_tensor = torch.zeros(1, 1, 32, 32, device=settings.device)
     if settings.channels_last:
         input_tensor = input_tensor.to(memory_format=torch.channels_last)
-    
-    # Trace the model in inference mode to reduce tracer warnings
+
     with torch.inference_mode():
-        traced_script = torch.jit.trace(model, input_tensor, strict=False)
-        traced_script = torch.jit.optimize_for_inference(traced_script)
+        traced_script = torch.jit.trace(eager_model, input_tensor, strict=False)
     
     os.makedirs(settings.model_dir, exist_ok=True)
     traced_model_path = f"{os.path.join(settings.model_dir, settings.name)}_TRACED_ckp{epoch}.pth"

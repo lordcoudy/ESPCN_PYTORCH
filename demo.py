@@ -1,8 +1,9 @@
 from __future__ import print_function
 
 import os
-from os.path import exists, isdir, isfile
-from typing import Optional
+import re
+from pathlib import Path
+from pickle import UnpicklingError
 
 import progress.bar
 import torch
@@ -11,8 +12,9 @@ from PIL.Image import Resampling
 from torchvision.transforms import ToTensor
 from torchvision.transforms.v2 import ToPILImage
 
-from custom_logger import get_logger
-from utils import load_checkpoint_weights, measure_time
+from custom_logger import get_logger, report_progress
+from data import download_bsd500
+from utils import BEST_CHECKPOINT_FILE, load_checkpoint_weights, measure_time
 
 logger = get_logger('demo')
 
@@ -69,31 +71,79 @@ def process_image(
     logger.info(f"Image saved to {output_filepath}")
 
 
-def load_model(settings) -> Optional[torch.nn.Module]:
-    """Load an ESPCN model from a checkpoint containing its weights.
-    
-    Args:
-        settings: Settings object with model paths
-    
-    Returns:
-        Loaded model or None if not found
-    """
-    if settings.preload and exists(settings.preload_path):
-        model_path = settings.preload_path
-    else:
-        filename = f"{settings.name}_ckp{settings.epoch}.pth"
-        model_path = os.path.join(settings.model_dir, filename)
-        if not exists(model_path):
-            model_path = filename
-    
-    if not exists(model_path):
-        logger.error(f'{model_path} does not exist')
-        return None
-    
-    model = settings.create_model()
-    load_checkpoint_weights(model, model_path)
+def load_weights(settings, path):
+    model = settings.create_model(pretrained_classifier=False)
+    load_checkpoint_weights(model, path)
     model.eval()
     return model
+
+
+def run_checkpoints(directory):
+    """Yield the validation-selected checkpoint, then legacy numbered weights."""
+    numbered = re.compile(re.escape(directory.name) + r"_ckp([0-9]+)\.pth")
+    try:
+        filename = (directory / BEST_CHECKPOINT_FILE).read_text(encoding='utf-8').strip()
+    except (OSError, UnicodeError):
+        pass
+    else:
+        if numbered.fullmatch(filename):
+            yield directory / filename
+
+    checkpoints = []
+    for path in directory.glob("*_ckp*.pth"):
+        epoch = numbered.fullmatch(path.name)
+        if epoch:
+            checkpoints.append((int(epoch[1]), path))
+    for _, path in sorted(checkpoints, reverse=True):
+        yield path
+
+
+def checkpoint_candidates(settings):
+    root = Path(settings.model_path)
+    exact_dir = Path(settings.model_dir)
+    filename = f"{settings.name}_ckp{settings.epoch}.pth"
+    if settings.epoch == settings.epochs_number:
+        yield from run_checkpoints(exact_dir)
+    yield exact_dir / filename
+    yield root / filename
+    yield Path(filename)
+
+    router_tag = f"_optimized({settings.num_classes})" if settings.optimized else ""
+    directories = sorted(
+        (path for path in root.glob(f"{settings.upscale_factor}x_epochs(*)*") if path.is_dir()),
+        key=lambda path: path.stat().st_mtime_ns,
+        reverse=True,
+    )
+    for directory in directories:
+        router = re.search(r"_optimized\([0-9]+\)", directory.name)
+        if (router[0] if router else "") != router_tag:
+            continue
+        if ("_separable_" in directory.name) != settings.separable:
+            continue
+
+        if directory != exact_dir or settings.epoch != settings.epochs_number:
+            yield from run_checkpoints(directory)
+
+
+def load_model(settings) -> torch.nn.Module:
+    """Load explicit weights or discover a compatible run's checkpoint."""
+    if settings.preload:
+        path = Path(settings.preload_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"Selected checkpoint does not exist: {path}")
+        return load_weights(settings, path)
+
+    seen = set()
+    for path in checkpoint_candidates(settings):
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        try:
+            return load_weights(settings, path)
+        except (OSError, EOFError, RuntimeError, UnpicklingError, ValueError) as error:
+            logger.debug(f"Skipping incompatible checkpoint {path}: {error}")
+    raise FileNotFoundError(f"No compatible weights in {settings.model_path}. Set preload_path to select a checkpoint.")
+
 
 def run(settings) -> None:
     """Run super-resolution demo on input images.
@@ -102,29 +152,30 @@ def run(settings) -> None:
         settings: Settings object with paths and configuration
     """
     model = load_model(settings)
-    if model is None:
-        return
     
     output_path = os.path.join(settings.output_path, settings.name)
     os.makedirs(output_path, exist_ok=True)
     
     # Determine input source
-    if isfile(settings.input_path):
+    input_path = Path(settings.input_path or './dataset/BSDS500/images/test/')
+    if input_path.is_file():
         # Single image
         logger.info("Demo progress 1/1")
-        process_image(settings.input_path, settings, model, output_path)
+        process_image(input_path, settings, model, output_path)
+        report_progress('demo', current_epoch=1, total_epochs=1, message='Demo 1/1')
     else:
         # Directory of images
-        if isdir(settings.input_path):
-            input_dir = settings.input_path
-        else:
-            input_dir = "./dataset/BSDS500/images/test/"
+        if not input_path.is_dir() and input_path == Path('./dataset/BSDS500/images/test/'):
+            input_path = Path(download_bsd500()) / 'test'
+        input_dir = input_path
         
         # Get list of image files
         image_files = [
             f for f in os.listdir(input_dir) 
             if f.lower().endswith(('.png', '.jpg', '.jpeg'))
         ]
+        if not image_files:
+            raise FileNotFoundError(f"No input images in {input_dir}")
         max_images = min(settings.cycles, len(image_files))
         
         # Setup progress bar
@@ -145,6 +196,9 @@ def run(settings) -> None:
             input_image = os.path.join(input_dir, filename)
             logger.info(f"Demo progress {idx+1}/{max_images}")
             process_image(input_image, settings, model, output_path)
+            report_progress(
+                'demo', current_epoch=idx + 1, total_epochs=max_images, message=f"Demo {idx + 1}/{max_images}"
+            )
         
         if bar:
             bar.finish()
