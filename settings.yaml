@@ -25,7 +25,7 @@ optimizer: adam
 output_path: ./results/
 persistent_workers: false
 preload: false
-preload_path: models/2x_epochs(2000)_mps_tuning_mixed_precision_with_scheduler_separable_optimizer(adam)_seed(123)_batch_size(16)/2x_epochs(2000)_mps_tuning_mixed_precision_with_scheduler_separable_optimizer(Adam)_seed(123)_batch_size(16)_TRACED_ckp1800.pth
+preload_path: ''
 prune_amount: 0.1
 pruning: false
 psnr_delta: 0

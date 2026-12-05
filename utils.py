@@ -241,6 +241,12 @@ def load_checkpoint_weights(model: torch.nn.Module, path: str) -> None:
         raise ValueError("Expected a checkpoint containing a model state dictionary")
     if weights and all(key.startswith('_orig_mod.') for key in weights):
         torch.nn.modules.utils.consume_prefix_in_state_dict_if_present(weights, '_orig_mod.')
+    for name, module in model.named_modules():
+        if not isinstance(module, torch.nn.Conv2d) or prune.is_pruned(module):
+            continue
+        prefix = f'{name}.' if name else ''
+        if f'{prefix}weight_orig' in weights and f'{prefix}weight_mask' in weights:
+            prune.identity(module, 'weight')
     model.load_state_dict(weights)
 
 @measure_time

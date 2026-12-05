@@ -114,8 +114,8 @@ class Settings:
                 torch.mps.set_per_process_memory_fraction(0.0)  # Allow dynamic memory allocation
         else:
             self._device = torch.device("cpu")
-            # CPU optimizations
-            torch.set_num_threads(self.threads)
+            if self.threads > 0:
+                torch.set_num_threads(self.threads)
         torch.manual_seed(self.seed)
         numpy.random.seed(self.seed)
         

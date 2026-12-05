@@ -81,7 +81,10 @@ def load_model(settings) -> Optional[torch.nn.Module]:
     if settings.preload and exists(settings.preload_path):
         model_path = settings.preload_path
     else:
-        model_path = f"{settings.name}_ckp{settings.epoch}.pth"
+        filename = f"{settings.name}_ckp{settings.epoch}.pth"
+        model_path = os.path.join(settings.model_dir, filename)
+        if not exists(model_path):
+            model_path = filename
     
     if not exists(model_path):
         logger.error(f'{model_path} does not exist')
